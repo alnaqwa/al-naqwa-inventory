@@ -23,11 +23,11 @@ export async function sendLowStockNotification(items, { forceTest = false } = {}
     return false;
   }
 
-  let title = 'Al Naqwa — Shortage Alert';
+  let title = 'Arcanum of Al Naqwa Fragrances — Shortage Alert';
   let body = '';
 
   if (forceTest) {
-    title = 'Al Naqwa Fragrances';
+    title = 'Arcanum of Al Naqwa Fragrances';
     body = 'Low-stock push notifications are active. You will be alerted when oils, bottles, or boxes run low.';
   } else if (!items || items.length === 0) {
     return false;
@@ -37,7 +37,7 @@ export async function sendLowStockNotification(items, { forceTest = false } = {}
     title = `${status}: ${it.name}`;
     body = `Remaining: ${formatQty(it.stock, it.unit)} (alert below ${formatQty(it.threshold, it.unit)}). Restock soon.`;
   } else {
-    title = `Al Naqwa — ${items.length} Items Low on Stock`;
+    title = `Arcanum — ${items.length} Items Low on Stock`;
     body = items
       .slice(0, 3)
       .map((it) => `${it.name} (${formatQty(it.stock, it.unit)})`)
@@ -56,8 +56,8 @@ export async function sendLowStockNotification(items, { forceTest = false } = {}
         await reg.showNotification(title, {
           body,
           tag,
-          icon: './icons/icon-192.png',
-          badge: './icons/favicon-64.png',
+          icon: './icons/icon-192.png?v=2',
+          badge: './icons/favicon-64.png?v=2',
           vibrate: [120, 60, 120],
           renotify: true,
         });
@@ -74,7 +74,7 @@ export async function sendLowStockNotification(items, { forceTest = false } = {}
     new Notification(title, {
       body,
       tag,
-      icon: './icons/icon-192.png',
+      icon: './icons/icon-192.png?v=2',
     });
     return true;
   } catch {

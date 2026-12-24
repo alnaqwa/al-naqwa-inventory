@@ -1,6 +1,6 @@
-# Al Naqwa Fragrances — Inventory & Orders PWA
+# Arcanum of Al Naqwa Fragrances
 
-Mobile-first Progressive Web App for managing inventory, Bill of Materials (BOM) auto-deduction, orders, shortage alerts, and monthly profit analytics for **Al Naqwa Fragrances** (currency: BDT `৳`).
+Mobile-first Progressive Web App for managing inventory, Bill of Materials (BOM) auto-deduction, orders, shortage alerts, and monthly profit analytics for **Arcanum of Al Naqwa Fragrances** (currency: BDT `৳`).
 
 ## Features
 - **Dark Luxury Mobile-First UI**: Deep obsidian surfaces, crisp ivory typography, champagne gold accents, bottom navigation (`Dashboard`, `Inventory`, `Orders`, `Analytics`).

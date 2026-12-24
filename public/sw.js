@@ -1,12 +1,13 @@
-const CACHE_NAME = 'al-naqwa-pwa-v2';
+const CACHE_NAME = 'arcanum-al-naqwa-pwa-v3';
 const STATIC_ASSETS = [
   './',
   './index.html',
-  './manifest.json',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/apple-touch-icon.png',
-  './icons/favicon-64.png',
+  './manifest.json?v=2',
+  './icons/icon-192.png?v=2',
+  './icons/icon-512.png?v=2',
+  './icons/apple-touch-icon.png?v=2',
+  './icons/favicon-64.png?v=2',
+  './icons/og-thumbnail.jpg',
 ];
 
 self.addEventListener('install', (event) => {
@@ -98,8 +99,8 @@ self.addEventListener('message', (event) => {
       self.registration.showNotification(title, {
         body,
         tag: tag || 'al-naqwa-alert',
-        icon: './icons/icon-192.png',
-        badge: './icons/favicon-64.png',
+        icon: './icons/icon-192.png?v=2',
+        badge: './icons/favicon-64.png?v=2',
         vibrate: [120, 60, 120],
         renotify: true,
       })

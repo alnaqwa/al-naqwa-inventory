@@ -141,7 +141,7 @@ export async function saveAppState(state) {
 
 export function exportBackupJSON(state) {
   const backup = {
-    app: 'Al Naqwa Fragrances',
+    app: 'Arcanum of Al Naqwa Fragrances',
     version: 1,
     exportedAt: new Date().toISOString(),
     data: {

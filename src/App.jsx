@@ -564,19 +564,21 @@ export default function App() {
         }}
       >
         <img
-          src="./icons/icon-192.png"
-          alt="Al Naqwa"
-          style={{ width: 64, height: 64, borderRadius: 16 }}
+          src="./icons/icon-192.png?v=2"
+          alt="Arcanum of Al Naqwa Fragrances"
+          style={{ width: 72, height: 72, borderRadius: 18 }}
         />
         <span
           style={{
             fontFamily: 'var(--font-display)',
             fontSize: 22,
-            letterSpacing: '0.08em',
+            letterSpacing: '0.04em',
             color: 'var(--gold)',
+            textAlign: 'center',
+            padding: '0 20px',
           }}
         >
-          Al Naqwa
+          Arcanum of Al Naqwa Fragrances
         </span>
       </div>
     );
@@ -589,11 +591,11 @@ export default function App() {
         <div className="app-header-inner">
           <div className="brand">
             <div className="brand-mark">
-              <img src="./icons/icon-192.png" alt="Al Naqwa Fragrances logo" />
+              <img src="./icons/icon-192.png?v=2" alt="Arcanum of Al Naqwa Fragrances logo" />
             </div>
             <div className="brand-text">
-              <span className="brand-name">Al Naqwa</span>
-              <span className="brand-sub">Fragrances · BDT ৳</span>
+              <span className="brand-name">Arcanum of Al Naqwa Fragrances</span>
+              <span className="brand-sub">The Purest · The Finest · BDT ৳</span>
             </div>
           </div>
 
