@@ -4,7 +4,7 @@ export async function renderInvoiceDataUrl(order) {
   const items = getOrderItems(order);
   const width = 760;
   const rowH = 54;
-  const height = 560 + items.length * rowH;
+  const height = 625 + items.length * rowH;
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -26,10 +26,9 @@ export async function renderInvoiceDataUrl(order) {
   ctx.lineWidth = 2;
   ctx.strokeRect(24, 24, width - 48, height - 48);
 
-  // Load brand logo safely
+  // Load brand logo safely (same-origin, no crossOrigin attribute needed)
   try {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
     await new Promise((resolve, reject) => {
       img.onload = resolve;
       img.onerror = reject;
