@@ -116,6 +116,32 @@ export function SettingsModal({
       maxWidth={560}
       footer={<button type="button" className="btn btn-secondary" onClick={onClose}>Done</button>}
     >
+      {/* Appearance / Theme Picker */}
+      <div className="settings-group">
+        <div className="settings-title">Appearance & Theme</div>
+        <div className="theme-grid">
+          {[
+            { id: 'slate', name: 'Al Naqwa Slate', tag: 'Logo-matched', bg: 'linear-gradient(135deg, #0F1D24 55%, #D6B37E 100%)' },
+            { id: 'obsidian', name: 'Obsidian Gold', tag: 'Deep dark', bg: 'linear-gradient(135deg, #111216 55%, #C9A962 100%)' },
+            { id: 'ivory', name: 'Ivory Atelier', tag: 'Clean light', bg: 'linear-gradient(135deg, #FFFFFF 55%, #9A732B 100%)' },
+            { id: 'sand', name: 'Warm Sand', tag: 'Soft light', bg: 'linear-gradient(135deg, #EFE9DE 55%, #8C6623 100%)' },
+          ].map((th) => (
+            <button
+              key={th.id}
+              type="button"
+              className={`theme-card ${(meta.theme || 'slate') === th.id ? 'active' : ''}`}
+              onClick={() => onUpdateMeta({ theme: th.id })}
+            >
+              <span className="theme-swatch" style={{ background: th.bg }} />
+              <span className="theme-meta">
+                <span className="theme-name">{th.name}</span>
+                <span className="theme-tag">{th.tag}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Business Goals & Loyalty Rule */}
       <div className="settings-group">
         <div className="settings-title">Business Targets & Loyalty Rule</div>

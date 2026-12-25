@@ -37,12 +37,13 @@ ChartJS.register(
   Legend
 );
 
-export function AnalyticsView({ lang = 'en', orders, expenses, inventory, customers, onToast }) {
+export function AnalyticsView({ lang = 'en', theme = 'slate', orders, expenses, inventory, customers, onToast }) {
   const [rangeMonths, setRangeMonths] = useState(6);
   const [leaderFilter, setLeaderFilter] = useState('all');
   const [pdfMonth, setPdfMonth] = useState(getCurrentMonthKey());
   const [exporting, setExporting] = useState(false);
   const currentMonthKey = getCurrentMonthKey();
+  const isLight = theme === 'ivory' || theme === 'sand';
 
   const availableMonths = useMemo(() => {
     const set = new Set([currentMonthKey]);
@@ -84,13 +85,13 @@ export function AnalyticsView({ lang = 'en', orders, expenses, inventory, custom
     () => ({
       labels: monthlySeries.map((m) => m.label),
       datasets: [
-        { type: 'bar', label: 'Revenue (৳)', data: monthlySeries.map((m) => m.revenue), backgroundColor: 'rgba(201, 169, 98, 0.78)', borderRadius: 6, maxBarThickness: 26, yAxisID: 'y' },
-        { type: 'bar', label: 'COGS + Exp (৳)', data: monthlySeries.map((m) => m.cost + m.expenses), backgroundColor: 'rgba(130, 126, 118, 0.48)', borderRadius: 6, maxBarThickness: 26, yAxisID: 'y' },
-        { type: 'bar', label: 'True Net Profit (৳)', data: monthlySeries.map((m) => m.netProfit), backgroundColor: 'rgba(82, 166, 120, 0.8)', borderRadius: 6, maxBarThickness: 26, yAxisID: 'y' },
-        { type: 'line', label: 'Orders', data: monthlySeries.map((m) => m.orders), borderColor: '#f5f2eb', backgroundColor: '#f5f2eb', borderWidth: 2, pointRadius: 3.5, tension: 0.32, yAxisID: 'yOrders' },
+        { type: 'bar', label: 'Revenue (৳)', data: monthlySeries.map((m) => m.revenue), backgroundColor: isLight ? 'rgba(154, 115, 43, 0.85)' : 'rgba(214, 179, 126, 0.82)', borderRadius: 6, maxBarThickness: 26, yAxisID: 'y' },
+        { type: 'bar', label: 'COGS + Exp (৳)', data: monthlySeries.map((m) => m.cost + m.expenses), backgroundColor: isLight ? 'rgba(110, 102, 90, 0.45)' : 'rgba(155, 170, 178, 0.42)', borderRadius: 6, maxBarThickness: 26, yAxisID: 'y' },
+        { type: 'bar', label: 'True Net Profit (৳)', data: monthlySeries.map((m) => m.netProfit), backgroundColor: isLight ? 'rgba(38, 125, 80, 0.82)' : 'rgba(92, 184, 137, 0.82)', borderRadius: 6, maxBarThickness: 26, yAxisID: 'y' },
+        { type: 'line', label: 'Orders', data: monthlySeries.map((m) => m.orders), borderColor: isLight ? '#1b1815' : '#f6f2eb', backgroundColor: isLight ? '#1b1815' : '#f6f2eb', borderWidth: 2, pointRadius: 3.5, tension: 0.32, yAxisID: 'yOrders' },
       ],
     }),
-    [monthlySeries]
+    [monthlySeries, isLight]
   );
 
   const chartOptions = useMemo(
@@ -101,13 +102,13 @@ export function AnalyticsView({ lang = 'en', orders, expenses, inventory, custom
       plugins: {
         legend: {
           position: 'bottom',
-          labels: { color: '#a19c92', boxWidth: 10, boxHeight: 10, usePointStyle: true, padding: 14, font: { size: 11.5 } },
+          labels: { color: isLight ? '#5c554c' : '#aec0c8', boxWidth: 10, boxHeight: 10, usePointStyle: true, padding: 14, font: { size: 11.5 } },
         },
         tooltip: {
-          backgroundColor: '#1a1a21',
+          backgroundColor: isLight ? '#1f1c18' : '#1b313c',
           titleColor: '#f5f2eb',
-          bodyColor: '#d7d3ca',
-          borderColor: 'rgba(201, 169, 98, 0.35)',
+          bodyColor: '#e2ddd4',
+          borderColor: 'rgba(201, 169, 98, 0.45)',
           borderWidth: 1,
           padding: 11,
           cornerRadius: 10,
@@ -120,12 +121,12 @@ export function AnalyticsView({ lang = 'en', orders, expenses, inventory, custom
         },
       },
       scales: {
-        x: { grid: { display: false }, ticks: { color: '#9e9a90', font: { size: 11.5 } }, border: { color: 'rgba(255,255,255,0.08)' } },
-        y: { beginAtZero: true, grid: { color: 'rgba(255,255,255,0.055)' }, ticks: { color: '#8f8b82', font: { size: 11 }, callback: (v) => (v >= 1000 ? `৳${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : `৳${v}`) }, border: { display: false } },
-        yOrders: { position: 'right', beginAtZero: true, grid: { drawOnChartArea: false }, ticks: { color: '#b8b4aa', precision: 0, font: { size: 11 } }, border: { display: false } },
+        x: { grid: { display: false }, ticks: { color: isLight ? '#5c554c' : '#aec0c8', font: { size: 11.5 } }, border: { color: isLight ? 'rgba(27,24,21,0.12)' : 'rgba(255,255,255,0.1)' } },
+        y: { beginAtZero: true, grid: { color: isLight ? 'rgba(27,24,21,0.08)' : 'rgba(255,255,255,0.06)' }, ticks: { color: isLight ? '#736a5e' : '#90a6b0', font: { size: 11 }, callback: (v) => (v >= 1000 ? `৳${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : `৳${v}`) }, border: { display: false } },
+        yOrders: { position: 'right', beginAtZero: true, grid: { drawOnChartArea: false }, ticks: { color: isLight ? '#5c554c' : '#c0ced4', precision: 0, font: { size: 11 } }, border: { display: false } },
       },
     }),
-    []
+    [isLight]
   );
 
   const leaderboard = useMemo(() => {

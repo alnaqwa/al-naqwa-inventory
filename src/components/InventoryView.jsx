@@ -33,6 +33,8 @@ import { SuppliersView } from './SuppliersView';
 
 export function InventoryView({
   lang = 'en',
+  meta,
+  onUpdateMeta,
   inventory,
   products,
   orders,
@@ -400,6 +402,8 @@ export function InventoryView({
           inventory={inventory}
           batches={batches}
           adjustments={adjustments}
+          meta={meta}
+          onUpdateMeta={onUpdateMeta}
           onCreateBatch={onCreateBatch}
           onUpdateBatchStatus={onUpdateBatchStatus}
           onDeleteBatch={onDeleteBatch}

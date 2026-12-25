@@ -30,6 +30,9 @@ export const DEFAULT_META = {
   estimatedAdCostPerOrder: 120,
   loyaltyOrdersRequired: 5,
   lang: 'en',
+  theme: 'slate',
+  customBottleSizes: [3, 6, 10, 12, 15, 30, 50, 100],
+  customRecipes: [],
   pinHash: null,
 };
 

@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Info,
   RotateCcw,
+  Palette,
 } from 'lucide-react';
 import {
   DEFAULT_META,
@@ -50,6 +51,19 @@ import { PinLockScreen } from './components/PinLockScreen';
 import { AlertsModal, ConfirmModal, SettingsModal } from './components/AlertsAndSettingsModals';
 
 const normPhone = (p) => String(p || '').replace(/\D/g, '');
+const THEMES_ORDER = ['slate', 'ivory', 'sand', 'obsidian'];
+const THEME_LABELS = {
+  slate: 'Al Naqwa Slate',
+  ivory: 'Ivory Atelier (Light)',
+  sand: 'Warm Sand (Light)',
+  obsidian: 'Obsidian Gold',
+};
+const THEME_COLORS = {
+  slate: '#0F1D24',
+  ivory: '#F6F4EF',
+  sand: '#EFE9DE',
+  obsidian: '#111216',
+};
 
 export default function App() {
   const [loaded, setLoaded] = useState(false);
@@ -127,6 +141,14 @@ export default function App() {
     return () => { active = false; };
   }, []);
 
+  const theme = meta.theme || 'slate';
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    const metaTag = document.querySelector('meta[name="theme-color"]');
+    if (metaTag) metaTag.setAttribute('content', THEME_COLORS[theme] || '#0F1D24');
+  }, [theme]);
+
   // Persist on state changes
   useEffect(() => {
     if (!loaded) return;
@@ -166,8 +188,9 @@ export default function App() {
     setMeta((prev) => ({ ...prev, ...patch }));
     if (patch.pinHash === null) pushToast('PIN lock disabled', 'info');
     else if (patch.pinHash) pushToast('4-digit PIN lock enabled', 'success');
+    else if (patch.theme) pushToast(`Theme: ${THEME_LABELS[patch.theme] || patch.theme}`, 'info');
     else if (patch.lang) pushToast(patch.lang === 'bn' ? 'বাংলা চালু হয়েছে' : 'Switched to English', 'info');
-    else pushToast('Settings saved', 'success');
+    else if (!patch.customBottleSizes && !patch.customRecipes) pushToast('Settings saved', 'success');
   }, [pushToast]);
 
   // Helper to apply/restore stock for an order
@@ -710,6 +733,18 @@ export default function App() {
           <div className="header-actions">
             <button
               type="button"
+              className="icon-btn"
+              onClick={() => {
+                const nextIdx = (THEMES_ORDER.indexOf(theme) + 1) % THEMES_ORDER.length;
+                handleUpdateMeta({ theme: THEMES_ORDER[nextIdx] });
+              }}
+              title="Switch theme (Slate / Ivory / Sand / Obsidian)"
+              aria-label="Switch theme"
+            >
+              <Palette size={17} />
+            </button>
+            <button
+              type="button"
               className="lang-pill"
               onClick={() => handleUpdateMeta({ lang: lang === 'en' ? 'bn' : 'en' })}
               title="Switch language"
@@ -786,6 +821,8 @@ export default function App() {
         {activeTab === 'inventory' && (
           <InventoryView
             lang={lang}
+            meta={meta}
+            onUpdateMeta={handleUpdateMeta}
             inventory={inventory}
             products={products}
             orders={orders}
@@ -842,6 +879,7 @@ export default function App() {
         {activeTab === 'analytics' && (
           <AnalyticsView
             lang={lang}
+            theme={theme}
             orders={orders}
             expenses={expenses}
             inventory={inventory}
