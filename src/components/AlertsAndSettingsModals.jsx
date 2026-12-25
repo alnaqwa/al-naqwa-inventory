@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -10,9 +10,12 @@ import {
   PackagePlus,
   CheckCircle2,
   Database,
+  Lock,
+  Globe,
+  FileDown,
 } from 'lucide-react';
 import { Modal } from './Modal';
-import { formatQty, isItemOutOfStock } from '../utils/constants';
+import { formatQty, hashPIN, isItemOutOfStock } from '../utils/constants';
 import { getStorageMode } from '../db/storage';
 import { getNotificationPermission, isNotificationSupported } from '../utils/notifications';
 
@@ -22,16 +25,8 @@ export function AlertsModal({ open, lowStockItems, onClose, onRestockItem }) {
       open={open}
       onClose={onClose}
       title="Shortage Alerts"
-      subtitle={
-        lowStockItems.length > 0
-          ? `${lowStockItems.length} item${lowStockItems.length === 1 ? '' : 's'} at or below threshold`
-          : 'All inventory levels look healthy'
-      }
-      footer={
-        <button type="button" className="btn btn-secondary" onClick={onClose}>
-          Close
-        </button>
-      }
+      subtitle={lowStockItems.length > 0 ? `${lowStockItems.length} item${lowStockItems.length === 1 ? '' : 's'} at or below threshold` : 'All inventory levels look healthy'}
+      footer={<button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>}
     >
       {lowStockItems.length === 0 ? (
         <div className="callout callout-ok">
@@ -47,23 +42,13 @@ export function AlertsModal({ open, lowStockItems, onClose, onRestockItem }) {
                 <div className="shortage-info">
                   <div className="shortage-name">
                     <span>{item.name}</span>
-                    <span className={`badge ${out ? 'badge-critical' : 'badge-low'}`}>
-                      {out ? 'Out of Stock' : 'Low Stock'}
-                    </span>
+                    <span className={`badge ${out ? 'badge-critical' : 'badge-low'}`}>{out ? 'Out of Stock' : 'Low Stock'}</span>
                   </div>
                   <div className="shortage-detail num">
-                    {item.category} · <strong>{formatQty(item.stock, item.unit)}</strong> left (alert
-                    at &le; {formatQty(item.threshold, item.unit)})
+                    {item.category} · <strong>{formatQty(item.stock, item.unit)}</strong> left (alert &le; {formatQty(item.threshold, item.unit)})
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-gold-outline btn-xs"
-                  onClick={() => {
-                    onClose();
-                    onRestockItem(item);
-                  }}
-                >
+                <button type="button" className="btn btn-gold-outline btn-xs" onClick={() => { onClose(); onRestockItem(item); }}>
                   <PackagePlus size={13} /> Restock
                 </button>
               </div>
@@ -78,6 +63,8 @@ export function AlertsModal({ open, lowStockItems, onClose, onRestockItem }) {
 export function SettingsModal({
   open,
   onClose,
+  meta,
+  onUpdateMeta,
   hasDemoData,
   canInstallPWA,
   onInstallPWA,
@@ -85,20 +72,39 @@ export function SettingsModal({
   onTestNotification,
   onExportBackup,
   onImportBackupFile,
+  onExportCurrentPDF,
+  onExportOrdersCSV,
+  onExportInventoryCSV,
+  onExportExpensesCSV,
   onClearDemoData,
   onRestoreDemoData,
   onClearAllData,
   stats,
 }) {
   const fileInputRef = useRef(null);
+  const [pinDraft, setPinDraft] = useState('');
+  const [goalDraft, setGoalDraft] = useState(String(meta.monthlyProfitGoal ?? 50000));
+  const [delivDraft, setDelivDraft] = useState(String(meta.defaultDeliveryCharge ?? 100));
+  const [adCostDraft, setAdCostDraft] = useState(String(meta.estimatedAdCostPerOrder ?? 120));
+  const [loyaltyReqDraft, setLoyaltyReqDraft] = useState(String(meta.loyaltyOrdersRequired ?? 5));
+
   const perm = getNotificationPermission();
   const notifSupported = isNotificationSupported();
 
-  const handleFileChange = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    onImportBackupFile(file);
-    e.target.value = '';
+  const handleSavePrefs = () => {
+    onUpdateMeta({
+      monthlyProfitGoal: Math.max(0, Number(goalDraft) || 50000),
+      defaultDeliveryCharge: Math.max(0, Number(delivDraft) || 0),
+      estimatedAdCostPerOrder: Math.max(0, Number(adCostDraft) || 0),
+      loyaltyOrdersRequired: Math.max(1, Math.round(Number(loyaltyReqDraft) || 5)),
+    });
+  };
+
+  const handleSetPin = async () => {
+    if (!/^\d{4}$/.test(pinDraft)) return;
+    const h = await hashPIN(pinDraft);
+    onUpdateMeta({ pinHash: h });
+    setPinDraft('');
   };
 
   return (
@@ -106,81 +112,120 @@ export function SettingsModal({
       open={open}
       onClose={onClose}
       title="Settings & Backup"
-      subtitle="On-device IndexedDB storage · 100% free & private"
-      footer={
-        <button type="button" className="btn btn-secondary" onClick={onClose}>
-          Done
-        </button>
-      }
+      subtitle="On-device IndexedDB v2 · 100% free & private"
+      maxWidth={560}
+      footer={<button type="button" className="btn btn-secondary" onClick={onClose}>Done</button>}
     >
+      {/* Business Goals & Loyalty Rule */}
       <div className="settings-group">
-        <div className="settings-title">Persistent Storage</div>
+        <div className="settings-title">Business Targets & Loyalty Rule</div>
+        <div className="form-grid-2">
+          <div className="field">
+            <label className="field-label" htmlFor="set-goal">Monthly Profit Goal (৳)</label>
+            <input id="set-goal" className="input num" type="number" value={goalDraft} onChange={(e) => setGoalDraft(e.target.value)} />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="set-deliv">Default Delivery Fee (৳)</label>
+            <input id="set-deliv" className="input num" type="number" value={delivDraft} onChange={(e) => setDelivDraft(e.target.value)} />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="set-ad">Est. Ad Cost / Order (৳)</label>
+            <input id="set-ad" className="input num" type="number" value={adCostDraft} onChange={(e) => setAdCostDraft(e.target.value)} />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="set-loy">Orders for Free Gift</label>
+            <input id="set-loy" className="input num" type="number" min="1" value={loyaltyReqDraft} onChange={(e) => setLoyaltyReqDraft(e.target.value)} />
+          </div>
+        </div>
+        <button type="button" className="btn btn-gold-outline btn-sm" onClick={handleSavePrefs}>Save Targets</button>
+      </div>
+
+      {/* Language & PIN Security */}
+      <div className="settings-group">
+        <div className="settings-title">Language & App PIN Lock</div>
+        <div className="settings-btn-row">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => onUpdateMeta({ lang: meta.lang === 'bn' ? 'en' : 'bn' })}
+          >
+            <Globe size={15} /> {meta.lang === 'bn' ? 'Switch to English' : 'বাংলায় দেখুন (Bangla)'}
+          </button>
+          {meta.pinHash ? (
+            <button type="button" className="btn btn-danger btn-sm" onClick={() => onUpdateMeta({ pinHash: null })}>
+              <Lock size={15} /> Disable PIN Lock
+            </button>
+          ) : (
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input
+                className="input num"
+                style={{ minHeight: 35, padding: '0 10px' }}
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                placeholder="4-digit PIN"
+                value={pinDraft}
+                onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              />
+              <button type="button" className="btn btn-gold-outline btn-sm" disabled={pinDraft.length !== 4} onClick={handleSetPin}>
+                Set
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Storage, JSON Backup, PDF & CSV */}
+      <div className="settings-group">
+        <div className="settings-title">Persistent Storage & Exports</div>
         <div className="callout callout-gold" style={{ alignItems: 'center' }}>
           <Database size={16} style={{ flexShrink: 0 }} />
           <span>
-            Engine: <strong>{getStorageMode()}</strong> · {stats.inventoryCount} items,{' '}
-            {stats.productCount} products, {stats.orderCount} orders stored locally.
+            {getStorageMode()} · {stats.inventoryCount} items, {stats.productCount} products, {stats.orderCount} orders.
+            {meta.lastBackupAt ? ` Last backup: ${meta.lastBackupAt.slice(0, 10)}.` : ' No backup yet.'}
           </span>
         </div>
-        <p className="settings-desc">
-          Export a JSON backup regularly so you can move data between phones or recover anytime.
-        </p>
         <div className="settings-btn-row">
           <button type="button" className="btn btn-primary btn-sm" onClick={onExportBackup}>
             <Download size={15} /> Export Backup (JSON)
           </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => fileInputRef.current?.click()}
-          >
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => fileInputRef.current?.click()}>
             <Upload size={15} /> Import Backup
           </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/json,.json"
-            onChange={handleFileChange}
-            style={{ display: 'none' }}
-          />
+          <input ref={fileInputRef} type="file" accept="application/json,.json" onChange={(e) => { const f = e.target.files?.[0]; if (f) onImportBackupFile(f); e.target.value = ''; }} style={{ display: 'none' }} />
+        </div>
+        <button type="button" className="btn btn-gold-outline btn-sm" onClick={onExportCurrentPDF}>
+          <FileDown size={15} /> Download This Month Balance Sheet (PDF)
+        </button>
+        <div className="settings-btn-row-3">
+          <button type="button" className="btn btn-secondary btn-xs" onClick={onExportOrdersCSV}>Orders CSV</button>
+          <button type="button" className="btn btn-secondary btn-xs" onClick={onExportInventoryCSV}>Stock CSV</button>
+          <button type="button" className="btn btn-secondary btn-xs" onClick={onExportExpensesCSV}>Expenses CSV</button>
         </div>
       </div>
 
+      {/* Push Notifications */}
       <div className="settings-group">
         <div className="settings-title">Shortage Push Notifications</div>
         <p className="settings-desc">
           {!notifSupported
-            ? 'Browser notifications are not supported on this device/browser. In-app Shortage Alerts remain active.'
+            ? 'Browser notifications are unavailable here. In-app Shortage Alerts remain active.'
             : perm === 'granted'
-            ? 'Push alerts are enabled. You will receive low-stock alerts whenever items fall below threshold.'
+            ? 'Push alerts are active for low-stock oils, bottles, and boxes.'
             : perm === 'denied'
-            ? 'Notifications are blocked in your browser settings. Enable them in site settings to receive alerts.'
-            : 'Enable notifications to get alerted on your phone/tablet whenever oils, bottles, or boxes run low.'}
+            ? 'Notifications are blocked in browser settings.'
+            : 'Enable alerts to be notified whenever stock falls below threshold.'}
         </p>
         {notifSupported && (
           <div className="settings-btn-row">
             {perm !== 'granted' ? (
-              <button
-                type="button"
-                className="btn btn-gold-outline btn-sm"
-                onClick={onEnableNotifications}
-                disabled={perm === 'denied'}
-              >
+              <button type="button" className="btn btn-gold-outline btn-sm" onClick={onEnableNotifications} disabled={perm === 'denied'}>
                 <Bell size={15} /> Enable Alerts
               </button>
             ) : (
-              <span className="badge badge-ok" style={{ justifyContent: 'center', minHeight: 34 }}>
-                <CheckCircle2 size={14} /> Notifications Active
-              </span>
+              <span className="badge badge-ok" style={{ justifyContent: 'center', minHeight: 34 }}><CheckCircle2 size={14} /> Active</span>
             )}
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={onTestNotification}
-              disabled={perm !== 'granted'}
-            >
-              Send Test Alert
-            </button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onTestNotification} disabled={perm !== 'granted'}>Send Test Alert</button>
           </div>
         )}
       </div>
@@ -188,9 +233,6 @@ export function SettingsModal({
       {canInstallPWA && (
         <div className="settings-group">
           <div className="settings-title">Install App</div>
-          <p className="settings-desc">
-            Add Al Naqwa Fragrances to your home screen for a fast, full-screen app experience.
-          </p>
           <button type="button" className="btn btn-gold-outline btn-sm" onClick={onInstallPWA}>
             <Smartphone size={15} /> Install on Home Screen
           </button>
@@ -199,18 +241,11 @@ export function SettingsModal({
 
       <div className="settings-group">
         <div className="settings-title">Demo & Data Controls</div>
-        <p className="settings-desc">
-          Remove the pre-loaded sample stock and orders before entering your real inventory, or restore sample data to test again.
-        </p>
         <div className="settings-btn-row">
           {hasDemoData ? (
-            <button type="button" className="btn btn-danger btn-sm" onClick={onClearDemoData}>
-              <Trash2 size={15} /> Clear Demo Data
-            </button>
+            <button type="button" className="btn btn-danger btn-sm" onClick={onClearDemoData}><Trash2 size={15} /> Clear Demo Data</button>
           ) : (
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onRestoreDemoData}>
-              <RotateCcw size={15} /> Load Demo Data
-            </button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onRestoreDemoData}><RotateCcw size={15} /> Load Demo Data</button>
           )}
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClearAllData} style={{ color: '#ef8a8a' }}>
             <AlertTriangle size={15} /> Reset All Data
@@ -221,15 +256,7 @@ export function SettingsModal({
   );
 }
 
-export function ConfirmModal({
-  open,
-  title,
-  message,
-  confirmLabel = 'Confirm',
-  danger = true,
-  onConfirm,
-  onClose,
-}) {
+export function ConfirmModal({ open, title, message, confirmLabel = 'Confirm', danger = true, onConfirm, onClose }) {
   return (
     <Modal
       open={open}
@@ -238,17 +265,8 @@ export function ConfirmModal({
       maxWidth={430}
       footer={
         <>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className={`btn ${danger ? 'btn-danger-solid' : 'btn-primary'}`}
-            onClick={() => {
-              onConfirm?.();
-              onClose?.();
-            }}
-          >
+          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+          <button type="button" className={`btn ${danger ? 'btn-danger-solid' : 'btn-primary'}`} onClick={() => { onConfirm?.(); onClose?.(); }}>
             {confirmLabel}
           </button>
         </>

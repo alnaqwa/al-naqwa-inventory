@@ -1,16 +1,19 @@
 import { useState } from 'react';
-import { Plus, AlertTriangle } from 'lucide-react';
+import { Plus, AlertTriangle, TrendingUp, TrendingDown, Minus } from 'lucide-react';
 import { Modal } from './Modal';
 import {
+  ADJUSTMENT_REASONS,
   CATEGORIES,
+  FRAGRANCE_FAMILIES,
   GRADES,
   getDefaultThreshold,
   getDefaultUnit,
+  getTodayISO,
   formatQty,
   formatBDT,
 } from '../utils/constants';
 
-export function InventoryItemModal({ open, item, onClose, onSave }) {
+export function InventoryItemModal({ open, item, suppliers = [], onClose, onSave }) {
   const isEditing = Boolean(item?.id);
   const [name, setName] = useState(item?.name || '');
   const [category, setCategory] = useState(item?.category || 'Fragrance Oils');
@@ -23,6 +26,8 @@ export function InventoryItemModal({ open, item, onClose, onSave }) {
   const [threshold, setThreshold] = useState(
     item ? String(item.threshold ?? getDefaultThreshold(item.category)) : '150'
   );
+  const [supplierId, setSupplierId] = useState(item?.supplierId || '');
+  const [family, setFamily] = useState(item?.family || '');
   const [notes, setNotes] = useState(item?.notes || '');
   const [error, setError] = useState('');
 
@@ -31,11 +36,8 @@ export function InventoryItemModal({ open, item, onClose, onSave }) {
     if (!isEditing) {
       setUnit(getDefaultUnit(nextCategory));
       setThreshold(String(getDefaultThreshold(nextCategory)));
-      if (nextCategory !== 'Fragrance Oils' && grade === 'Grade A') {
-        setGrade('');
-      } else if (nextCategory === 'Fragrance Oils' && !grade) {
-        setGrade('Grade A');
-      }
+      if (nextCategory !== 'Fragrance Oils' && grade === 'Grade A') setGrade('');
+      else if (nextCategory === 'Fragrance Oils' && !grade) setGrade('Grade A');
     }
   };
 
@@ -49,7 +51,6 @@ export function InventoryItemModal({ open, item, onClose, onSave }) {
     const parsedStock = Number(stock);
     const parsedCost = Number(costPerUnit);
     const parsedThreshold = Number(threshold);
-
     if (Number.isNaN(parsedStock) || parsedStock < 0) {
       setError('Stock quantity must be 0 or higher.');
       return;
@@ -62,7 +63,6 @@ export function InventoryItemModal({ open, item, onClose, onSave }) {
       setError('Low-stock alert threshold must be 0 or higher.');
       return;
     }
-
     onSave({
       id: item?.id,
       name: trimmed,
@@ -72,6 +72,8 @@ export function InventoryItemModal({ open, item, onClose, onSave }) {
       grade: grade.trim(),
       costPerUnit: parsedCost,
       threshold: parsedThreshold,
+      supplierId,
+      family,
       notes: notes.trim(),
     });
   };
@@ -102,9 +104,7 @@ export function InventoryItemModal({ open, item, onClose, onSave }) {
         )}
 
         <div className="field">
-          <label className="field-label" htmlFor="inv-name">
-            Item Name
-          </label>
+          <label className="field-label" htmlFor="inv-name">Item Name</label>
           <input
             id="inv-name"
             className="input"
@@ -118,26 +118,15 @@ export function InventoryItemModal({ open, item, onClose, onSave }) {
 
         <div className="form-grid-2">
           <div className="field">
-            <label className="field-label" htmlFor="inv-category">
-              Category
-            </label>
-            <select
-              id="inv-category"
-              value={category}
-              onChange={(e) => handleCategoryChange(e.target.value)}
-            >
+            <label className="field-label" htmlFor="inv-category">Category</label>
+            <select id="inv-category" value={category} onChange={(e) => handleCategoryChange(e.target.value)}>
               {CATEGORIES.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
+                <option key={cat} value={cat}>{cat}</option>
               ))}
             </select>
           </div>
-
           <div className="field">
-            <label className="field-label" htmlFor="inv-unit">
-              Unit
-            </label>
+            <label className="field-label" htmlFor="inv-unit">Unit</label>
             <select id="inv-unit" value={unit} onChange={(e) => setUnit(e.target.value)}>
               <option value="ml">ml (milliliters)</option>
               <option value="pcs">pcs (pieces)</option>
@@ -148,9 +137,7 @@ export function InventoryItemModal({ open, item, onClose, onSave }) {
 
         <div className="form-grid-2">
           <div className="field">
-            <label className="field-label" htmlFor="inv-stock">
-              Current Stock ({unit})
-            </label>
+            <label className="field-label" htmlFor="inv-stock">Current Stock ({unit})</label>
             <input
               id="inv-stock"
               className="input num"
@@ -163,11 +150,8 @@ export function InventoryItemModal({ open, item, onClose, onSave }) {
               required
             />
           </div>
-
           <div className="field">
-            <label className="field-label" htmlFor="inv-cost">
-              Cost per {unit} (৳)
-            </label>
+            <label className="field-label" htmlFor="inv-cost">Cost per {unit} (৳)</label>
             <input
               id="inv-cost"
               className="input num"
@@ -199,7 +183,6 @@ export function InventoryItemModal({ open, item, onClose, onSave }) {
               required
             />
           </div>
-
           <div className="field">
             <label className="field-label" htmlFor="inv-grade">
               Grade <span className="field-hint">optional</span>
@@ -213,10 +196,33 @@ export function InventoryItemModal({ open, item, onClose, onSave }) {
               onChange={(e) => setGrade(e.target.value)}
             />
             <datalist id="grade-suggestions">
-              {GRADES.map((g) => (
-                <option key={g} value={g} />
-              ))}
+              {GRADES.map((g) => <option key={g} value={g} />)}
             </datalist>
+          </div>
+        </div>
+
+        <div className="form-grid-2">
+          <div className="field">
+            <label className="field-label" htmlFor="inv-supplier">
+              Supplier <span className="field-hint">optional</span>
+            </label>
+            <select id="inv-supplier" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+              <option value="">None selected</option>
+              {suppliers.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="inv-family">
+              Scent Family <span className="field-hint">optional</span>
+            </label>
+            <select id="inv-family" value={family} onChange={(e) => setFamily(e.target.value)}>
+              <option value="">Not applicable</option>
+              {FRAGRANCE_FAMILIES.map((f) => (
+                <option key={f} value={f}>{f}</option>
+              ))}
+            </select>
           </div>
         </div>
 
@@ -228,19 +234,34 @@ export function InventoryItemModal({ open, item, onClose, onSave }) {
             id="inv-notes"
             className="input"
             type="text"
-            placeholder="Supplier, batch, or bottle finish..."
+            placeholder="Batch, bottle finish, scent vibe..."
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
           />
         </div>
+
+        {isEditing && Array.isArray(item.priceHistory) && item.priceHistory.length > 0 && (
+          <div className="summary-box">
+            <div className="settings-title" style={{ marginBottom: 2 }}>Cost Price History</div>
+            {[...item.priceHistory].reverse().slice(0, 5).map((ph, idx) => (
+              <div className="summary-row" key={idx}>
+                <span>{ph.date}</span>
+                <strong className="num">{formatBDT(ph.costPerUnit, { decimals: Number.isInteger(Number(ph.costPerUnit)) ? 0 : 2 })} / {unit}</strong>
+              </div>
+            ))}
+          </div>
+        )}
       </form>
     </Modal>
   );
 }
 
-export function RestockModal({ open, item, onClose, onRestock }) {
+export function RestockModal({ open, item, suppliers = [], onClose, onRestock }) {
   const [amount, setAmount] = useState('');
   const [newCost, setNewCost] = useState(item ? String(item.costPerUnit ?? '') : '');
+  const [supplierId, setSupplierId] = useState(item?.supplierId || '');
+  const [date, setDate] = useState(getTodayISO());
+  const [note, setNote] = useState('');
 
   if (!item) return null;
 
@@ -248,12 +269,18 @@ export function RestockModal({ open, item, onClose, onRestock }) {
   const parsedAmt = Number(amount) || 0;
   const projected = (Number(item.stock) || 0) + parsedAmt;
   const costVal = Number(newCost);
+  const oldCost = Number(item.costPerUnit) || 0;
+  const priceDiff = !Number.isNaN(costVal) ? costVal - oldCost : 0;
   const purchaseTotal = parsedAmt > 0 && costVal >= 0 ? parsedAmt * costVal : 0;
 
   const handleSubmit = (e) => {
     e.preventDefault();
     if (parsedAmt <= 0) return;
-    onRestock(item.id, parsedAmt, Number.isNaN(costVal) ? item.costPerUnit : costVal);
+    onRestock(item.id, parsedAmt, Number.isNaN(costVal) ? oldCost : costVal, {
+      supplierId,
+      date,
+      note: note.trim(),
+    });
   };
 
   return (
@@ -264,17 +291,9 @@ export function RestockModal({ open, item, onClose, onRestock }) {
       subtitle={item.name}
       footer={
         <>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            type="submit"
-            form="restock-form"
-            className="btn btn-primary"
-            disabled={parsedAmt <= 0}
-          >
-            <Plus size={16} />
-            Add {parsedAmt > 0 ? formatQty(parsedAmt, item.unit) : 'Stock'}
+          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+          <button type="submit" form="restock-form" className="btn btn-primary" disabled={parsedAmt <= 0}>
+            <Plus size={16} /> Add {parsedAmt > 0 ? formatQty(parsedAmt, item.unit) : 'Stock'}
           </button>
         </>
       }
@@ -286,8 +305,8 @@ export function RestockModal({ open, item, onClose, onRestock }) {
             <strong className="num">{formatQty(item.stock, item.unit)}</strong>
           </div>
           <div className="summary-row">
-            <span>Low-Stock Threshold</span>
-            <strong className="num">{formatQty(item.threshold, item.unit)}</strong>
+            <span>Previous Cost</span>
+            <strong className="num">{formatBDT(oldCost, { decimals: Number.isInteger(oldCost) ? 0 : 2 })} / {item.unit}</strong>
           </div>
           {parsedAmt > 0 && (
             <div className="summary-row total">
@@ -301,12 +320,7 @@ export function RestockModal({ open, item, onClose, onRestock }) {
           <span className="field-label">Quick Add Presets</span>
           <div className="quick-add-row">
             {presets.map((p) => (
-              <button
-                key={p}
-                type="button"
-                className="chip"
-                onClick={() => setAmount(String(p))}
-              >
+              <button key={p} type="button" className="chip" onClick={() => setAmount(String(p))}>
                 +{p} {item.unit}
               </button>
             ))}
@@ -315,9 +329,7 @@ export function RestockModal({ open, item, onClose, onRestock }) {
 
         <div className="form-grid-2">
           <div className="field">
-            <label className="field-label" htmlFor="restock-qty">
-              Quantity to Add ({item.unit})
-            </label>
+            <label className="field-label" htmlFor="restock-qty">Quantity to Add ({item.unit})</label>
             <input
               id="restock-qty"
               className="input num"
@@ -330,11 +342,8 @@ export function RestockModal({ open, item, onClose, onRestock }) {
               required
             />
           </div>
-
           <div className="field">
-            <label className="field-label" htmlFor="restock-cost">
-              Unit Cost (৳/{item.unit})
-            </label>
+            <label className="field-label" htmlFor="restock-cost">Unit Cost (৳/{item.unit})</label>
             <input
               id="restock-cost"
               className="input num"
@@ -347,11 +356,126 @@ export function RestockModal({ open, item, onClose, onRestock }) {
           </div>
         </div>
 
-        {purchaseTotal > 0 && (
-          <div className="callout callout-gold">
-            Estimated restock purchase value: <strong className="num">{formatBDT(purchaseTotal)}</strong>
+        {Math.abs(priceDiff) > 0.001 && (
+          <div className={`callout ${priceDiff > 0 ? 'callout-warn' : 'callout-ok'}`}>
+            {priceDiff > 0 ? <TrendingUp size={15} /> : <TrendingDown size={15} />}
+            <span>
+              Supplier price {priceDiff > 0 ? 'increased' : 'dropped'} by{' '}
+              <strong className="num">{formatBDT(Math.abs(priceDiff), { decimals: 2 })}/{item.unit}</strong> vs last batch.
+            </span>
           </div>
         )}
+
+        <div className="form-grid-2">
+          <div className="field">
+            <label className="field-label" htmlFor="restock-supplier">Supplier</label>
+            <select id="restock-supplier" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+              <option value="">Unspecified</option>
+              {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="restock-date">Purchase Date</label>
+            <input id="restock-date" className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          </div>
+        </div>
+
+        <div className="field">
+          <label className="field-label" htmlFor="restock-note">Batch / Invoice Note <span className="field-hint">optional</span></label>
+          <input id="restock-note" className="input" type="text" placeholder="e.g. Chawkbazar memo #42" value={note} onChange={(e) => setNote(e.target.value)} />
+        </div>
+
+        {purchaseTotal > 0 && (
+          <div className="callout callout-gold">
+            Restock purchase total: <strong className="num">{formatBDT(purchaseTotal)}</strong>
+          </div>
+        )}
+      </form>
+    </Modal>
+  );
+}
+
+export function StockAdjustModal({ open, item, onClose, onAdjust }) {
+  const [reason, setReason] = useState(ADJUSTMENT_REASONS[0]);
+  const [amount, setAmount] = useState('');
+  const [mode, setMode] = useState('deduct'); // deduct | add
+  const [note, setNote] = useState('');
+
+  if (!item) return null;
+
+  const qty = Math.max(0, Number(amount) || 0);
+  const delta = mode === 'deduct' ? -qty : qty;
+  const nextStock = Math.max(0, (Number(item.stock) || 0) + delta);
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    if (qty <= 0) return;
+    onAdjust(item.id, delta, reason, note.trim());
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Stock Adjustment"
+      subtitle={`${item.name} · Samples, testers, spillage or corrections`}
+      footer={
+        <>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+          <button type="submit" form="adjust-form" className="btn btn-primary" disabled={qty <= 0}>
+            <Minus size={15} /> Apply Adjustment
+          </button>
+        </>
+      }
+    >
+      <form id="adjust-form" className="form-stack" onSubmit={handleSubmit}>
+        <div className="segmented" style={{ marginBottom: 0 }}>
+          <button type="button" className={`segmented-btn ${mode === 'deduct' ? 'active' : ''}`} onClick={() => setMode('deduct')}>
+            Deduct Stock (-)
+          </button>
+          <button type="button" className={`segmented-btn ${mode === 'add' ? 'active' : ''}`} onClick={() => setMode('add')}>
+            Add Correction (+)
+          </button>
+        </div>
+
+        <div className="form-grid-2">
+          <div className="field">
+            <label className="field-label" htmlFor="adj-reason">Reason</label>
+            <select id="adj-reason" value={reason} onChange={(e) => setReason(e.target.value)}>
+              {ADJUSTMENT_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="adj-qty">Quantity ({item.unit})</label>
+            <input
+              id="adj-qty"
+              className="input num"
+              type="number"
+              step="any"
+              min="0.01"
+              placeholder="e.g. 5"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              required
+            />
+          </div>
+        </div>
+
+        <div className="field">
+          <label className="field-label" htmlFor="adj-note">Note <span className="field-hint">optional</span></label>
+          <input id="adj-note" className="input" type="text" placeholder="e.g. Given to influencer as tester" value={note} onChange={(e) => setNote(e.target.value)} />
+        </div>
+
+        <div className="summary-box">
+          <div className="summary-row">
+            <span>Current Stock</span>
+            <strong className="num">{formatQty(item.stock, item.unit)}</strong>
+          </div>
+          <div className="summary-row total">
+            <span>New Stock</span>
+            <strong className="num">{formatQty(nextStock, item.unit)}</strong>
+          </div>
+        </div>
       </form>
     </Modal>
   );

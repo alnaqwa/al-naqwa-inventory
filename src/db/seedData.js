@@ -1,4 +1,4 @@
-import { getLastNMonthKeys } from '../utils/constants';
+import { addDaysISO, getLastNMonthKeys, getTodayISO } from '../utils/constants';
 
 function dateInMonth(monthKey, day) {
   const [y, m] = monthKey.split('-').map(Number);
@@ -9,11 +9,29 @@ function dateInMonth(monthKey, day) {
 
 export function createSeedData() {
   const nowIso = new Date().toISOString();
-  const months = getLastNMonthKeys(6); // oldest -> current month
+  const today = getTodayISO();
+  const months = getLastNMonthKeys(6);
 
-  // Starter inventory designed for instant testing:
-  // - Irani Bakhur starts at exactly 500 ml so ordering Qty 3 of "Irani Bakhur 30ml" shows 500 - 90 = 410 ml!
-  // - Oud Malaki (120 ml < 150 ml) & 30ml Spray Bottle (42 pcs < 50 pcs) start low so alerts appear immediately.
+  const suppliers = [
+    {
+      id: 'sup_chawk',
+      name: 'Al-Haramain Essence Traders',
+      phone: '01711-900112',
+      location: 'Chawkbazar, Dhaka',
+      notes: 'Fragrance oils & attar bottles',
+      isDemo: true,
+    },
+    {
+      id: 'sup_mitford',
+      name: 'Mitford Pack & Glass House',
+      phone: '01815-443322',
+      location: 'Mitford, Dhaka',
+      notes: '30ml spray bottles, IPM, boxes & velvet bags',
+      isDemo: true,
+    },
+  ];
+
+  // Irani Bakhur starts at exactly 500 ml for instant auto-deduction testing (Qty 3 -> 410 ml)
   const inventory = [
     {
       id: 'inv_irani_bakhur',
@@ -24,7 +42,10 @@ export function createSeedData() {
       grade: 'Grade A',
       costPerUnit: 28,
       threshold: 150,
+      supplierId: 'sup_chawk',
+      family: 'Smoky / Bakhur',
       notes: 'Signature smoky resinous oil',
+      priceHistory: [{ date: dateInMonth(months[4], 10), costPerUnit: 26 }, { date: dateInMonth(months[5], 2), costPerUnit: 28 }],
       isDemo: true,
       updatedAt: nowIso,
     },
@@ -37,7 +58,10 @@ export function createSeedData() {
       grade: 'Premium',
       costPerUnit: 42,
       threshold: 150,
+      supplierId: 'sup_chawk',
+      family: 'Oud',
       notes: 'Deep agarwood blend — restock soon',
+      priceHistory: [{ date: dateInMonth(months[5], 1), costPerUnit: 42 }],
       isDemo: true,
       updatedAt: nowIso,
     },
@@ -50,7 +74,9 @@ export function createSeedData() {
       grade: 'Standard',
       costPerUnit: 1.5,
       threshold: 250,
+      supplierId: 'sup_mitford',
       notes: 'Fixative / carrier oil',
+      priceHistory: [],
       isDemo: true,
       updatedAt: nowIso,
     },
@@ -63,7 +89,9 @@ export function createSeedData() {
       grade: 'Premium',
       costPerUnit: 1.2,
       threshold: 300,
+      supplierId: 'sup_mitford',
       notes: 'Cosmetic grade ethanol',
+      priceHistory: [],
       isDemo: true,
       updatedAt: nowIso,
     },
@@ -76,7 +104,9 @@ export function createSeedData() {
       grade: '',
       costPerUnit: 55,
       threshold: 50,
+      supplierId: 'sup_mitford',
       notes: 'Heavy clear glass with gold atomizer',
+      priceHistory: [],
       isDemo: true,
       updatedAt: nowIso,
     },
@@ -89,7 +119,9 @@ export function createSeedData() {
       grade: '',
       costPerUnit: 18,
       threshold: 50,
+      supplierId: 'sup_chawk',
       notes: 'Crystal cut roll-on',
+      priceHistory: [],
       isDemo: true,
       updatedAt: nowIso,
     },
@@ -102,7 +134,9 @@ export function createSeedData() {
       grade: '',
       costPerUnit: 38,
       threshold: 50,
+      supplierId: 'sup_mitford',
       notes: 'Matte black magnetic box with gold foil',
+      priceHistory: [],
       isDemo: true,
       updatedAt: nowIso,
     },
@@ -115,63 +149,154 @@ export function createSeedData() {
       grade: '',
       costPerUnit: 12,
       threshold: 30,
+      supplierId: 'sup_mitford',
       notes: 'Branded carry bag',
+      priceHistory: [],
       isDemo: true,
       updatedAt: nowIso,
     },
   ];
 
-  // Sellable Product Catalog with exact BOM links
   const products = [
     {
       id: 'prod_irani_30',
       name: 'Irani Bakhur 30ml',
+      type: 'single',
       sellingPrice: 1650,
+      wholesalePrice: 1300,
+      readyStock: 4,
       costMode: 'auto',
       manualCost: 945,
+      family: 'Smoky / Bakhur',
+      gender: 'Unisex',
+      longevity: '12+ hrs',
+      topNotes: 'Saffron, Bergamot',
+      middleNotes: 'Bakhur Smoke, Rose',
+      baseNotes: 'Oud, Amber, Musk',
       bom: [
         { itemId: 'inv_irani_bakhur', quantity: 30 },
         { itemId: 'inv_spray_30', quantity: 1 },
         { itemId: 'inv_pres_box', quantity: 1 },
         { itemId: 'inv_velvet_pkt', quantity: 1 },
       ],
+      bundleItems: [],
       isDemo: true,
       updatedAt: nowIso,
     },
     {
       id: 'prod_oud_6',
       name: 'Oud Malaki 6ml Attar',
+      type: 'single',
       sellingPrice: 650,
+      wholesalePrice: 480,
+      readyStock: 8,
       costMode: 'auto',
       manualCost: 308,
+      family: 'Oud',
+      gender: 'Unisex',
+      longevity: '14+ hrs',
+      topNotes: 'Spices, Cardamom',
+      middleNotes: 'Smoked Agarwood',
+      baseNotes: 'Leather, Vanilla Amber',
       bom: [
         { itemId: 'inv_oud_malaki', quantity: 6 },
         { itemId: 'inv_attar_6', quantity: 1 },
         { itemId: 'inv_pres_box', quantity: 1 },
       ],
+      bundleItems: [],
       isDemo: true,
       updatedAt: nowIso,
     },
     {
       id: 'prod_irani_6',
       name: 'Irani Bakhur 6ml Attar',
+      type: 'single',
       sellingPrice: 480,
+      wholesalePrice: 350,
+      readyStock: 6,
       costMode: 'auto',
       manualCost: 198,
+      family: 'Smoky / Bakhur',
+      gender: 'Unisex',
+      longevity: '10–12 hrs',
+      topNotes: 'Incense, Saffron',
+      middleNotes: 'Warm Resin',
+      baseNotes: 'Sandalwood, Musk',
       bom: [
         { itemId: 'inv_irani_bakhur', quantity: 6 },
         { itemId: 'inv_attar_6', quantity: 1 },
         { itemId: 'inv_velvet_pkt', quantity: 1 },
+      ],
+      bundleItems: [],
+      isDemo: true,
+      updatedAt: nowIso,
+    },
+    {
+      id: 'prod_royal_duo',
+      name: 'Royal Duo Gift Set',
+      type: 'bundle',
+      sellingPrice: 2150,
+      wholesalePrice: 1750,
+      readyStock: 0,
+      costMode: 'auto',
+      manualCost: 1253,
+      family: 'Oud',
+      gender: 'Unisex',
+      longevity: '12+ hrs',
+      topNotes: 'Gift Combo',
+      middleNotes: 'Irani Bakhur 30ml + Oud Malaki 6ml',
+      baseNotes: 'Includes Velvet Gift Packaging',
+      bom: [],
+      bundleItems: [
+        { productId: 'prod_irani_30', quantity: 1 },
+        { productId: 'prod_oud_6', quantity: 1 },
       ],
       isDemo: true,
       updatedAt: nowIso,
     },
   ];
 
-  // Pre-settled historical orders across the last 6 months (so stock starts clean at 500 ml)
-  const makeOrder = (id, monthIdx, day, customerName, phone, product, qty, unitCost, deductions) => {
-    const totalRevenue = product.sellingPrice * qty;
+  // Sample customers with loyalty cards (Rafiqul Islam has 5 orders -> ELIGIBLE for Free Perfume/Attar!)
+  const customers = [
+    {
+      id: 'cust_rafiq',
+      name: 'Rafiqul Islam',
+      phone: '01712-450121',
+      hasLoyaltyCard: true,
+      cardNumber: 'ANQ-001',
+      rewardsRedeemed: 0,
+      notes: 'VIP repeat buyer — loves smoky scents',
+      isDemo: true,
+    },
+    {
+      id: 'cust_anika',
+      name: 'Anika Tabassum',
+      phone: '01822-789022',
+      hasLoyaltyCard: true,
+      cardNumber: 'ANQ-002',
+      rewardsRedeemed: 0,
+      notes: 'Loves Oud Malaki attar',
+      isDemo: true,
+    },
+  ];
+
+  const makeOrder = (
+    id,
+    monthIdx,
+    day,
+    customerName,
+    phone,
+    product,
+    qty,
+    unitCost,
+    opts = {}
+  ) => {
+    const subtotal = product.sellingPrice * qty;
+    const discount = opts.discount || 0;
+    const deliveryCharge = opts.deliveryCharge ?? 0;
+    const totalRevenue = subtotal - discount + deliveryCharge;
     const totalCost = unitCost * qty;
+    const advancePaid = opts.advancePaid != null ? opts.advancePaid : totalRevenue;
     return {
       id,
       customerName,
@@ -179,73 +304,142 @@ export function createSeedData() {
       productId: product.id,
       productName: product.name,
       quantity: qty,
+      items: [
+        {
+          productId: product.id,
+          productName: product.name,
+          quantity: qty,
+          unitPrice: product.sellingPrice,
+          unitCost,
+          deductFrom: 'raw',
+          isLoyaltyFree: false,
+        },
+      ],
       orderDate: dateInMonth(months[monthIdx], day),
+      priceTier: 'retail',
       unitPrice: product.sellingPrice,
       unitCost,
+      subtotal,
+      discount,
+      deliveryCharge,
       totalRevenue,
       totalCost,
+      loyaltyCost: 0,
       netProfit: totalRevenue - totalCost,
-      deductions,
-      stockApplied: false, // Historical pre-settled snapshot so Irani Bakhur stays at 500 ml ready to test
+      status: opts.status || 'Delivered',
+      paymentMethod: opts.paymentMethod || 'COD',
+      advancePaid,
+      dueAmount: Math.max(0, totalRevenue - advancePaid),
+      courier: opts.courier || 'Steadfast',
+      trackingId: opts.trackingId || '',
+      channel: opts.channel || 'Facebook Ad',
+      campaign: opts.campaign || '',
+      deductions: [],
+      stockApplied: false,
       isDemo: true,
       createdAt: `${dateInMonth(months[monthIdx], day)}T10:00:00.000Z`,
     };
   };
 
-  const pIrani30 = products[0];
-  const pOud6 = products[1];
-  const pIrani6 = products[2];
+  const [pIrani30, pOud6, pIrani6] = products;
 
   const orders = [
-    // Month -5
-    makeOrder('ord_d1', 0, 6, 'Tanvir Ahmed', '01711-234501', pIrani30, 2, 945, [
-      { itemId: 'inv_irani_bakhur', itemName: 'Irani Bakhur', quantity: 60, unit: 'ml' },
-    ]),
-    makeOrder('ord_d2', 0, 14, 'Nusrat Jahan', '01819-445602', pOud6, 4, 308, [
-      { itemId: 'inv_oud_malaki', itemName: 'Oud Malaki', quantity: 24, unit: 'ml' },
-    ]),
-    makeOrder('ord_d3', 0, 24, 'Rashed Karim', '01912-887103', pIrani6, 3, 198, [
-      { itemId: 'inv_irani_bakhur', itemName: 'Irani Bakhur', quantity: 18, unit: 'ml' },
-    ]),
-    // Month -4
-    makeOrder('ord_d4', 1, 5, 'Sabbir Hossain', '01715-663204', pIrani30, 3, 945, []),
-    makeOrder('ord_d5', 1, 12, 'Farhana Islam', '01678-332105', pOud6, 3, 308, []),
-    makeOrder('ord_d6', 1, 19, 'Mehedi Hasan', '01791-554206', pIrani6, 5, 198, []),
-    makeOrder('ord_d7', 1, 27, 'Ariful Islam', '01814-210907', pIrani30, 2, 945, []),
-    // Month -3
-    makeOrder('ord_d8', 2, 4, 'Mahmudul Hasan', '01711-771208', pIrani30, 4, 945, []),
-    makeOrder('ord_d9', 2, 11, 'Sadia Rahman', '01920-663409', pOud6, 5, 308, []),
-    makeOrder('ord_d10', 2, 22, 'Kamrul Hasan', '01833-112210', pIrani30, 2, 945, []),
-    makeOrder('ord_d11', 2, 28, 'Tasnim Akter', '01744-998811', pIrani6, 4, 198, []),
-    // Month -2
-    makeOrder('ord_d12', 3, 3, 'Jubayer Alam', '01722-334412', pIrani30, 3, 945, []),
-    makeOrder('ord_d13', 3, 10, 'Rifa Tamanna', '01611-445513', pOud6, 6, 308, []),
-    makeOrder('ord_d14', 3, 17, 'Imran Siddiqui', '01755-889914', pIrani30, 4, 945, []),
-    makeOrder('ord_d15', 3, 25, 'Nabil Chowdhury', '01866-774415', pIrani6, 3, 198, []),
-    // Month -1
-    makeOrder('ord_d16', 4, 2, 'Ashraful Haque', '01718-902316', pIrani30, 5, 945, []),
-    makeOrder('ord_d17', 4, 9, 'Sumaiya Khatun', '01914-567817', pOud6, 4, 308, []),
-    makeOrder('ord_d18', 4, 16, 'Faisal Mahmood', '01730-119918', pIrani30, 3, 945, []),
-    makeOrder('ord_d19', 4, 21, 'Tarek Aziz', '01845-228819', pIrani6, 6, 198, []),
-    makeOrder('ord_d20', 4, 26, 'Lamia Noor', '01680-337720', pOud6, 3, 308, []),
-    // Current Month
-    makeOrder('ord_d21', 5, 3, 'Rafiqul Islam', '01712-450121', pIrani30, 4, 945, []),
-    makeOrder('ord_d22', 5, 8, 'Anika Tabassum', '01822-789022', pOud6, 5, 308, []),
-    makeOrder('ord_d23', 5, 12, 'Zahirul Haque', '01760-654323', pIrani30, 3, 945, []),
-    makeOrder('ord_d24', 5, 16, 'Marium Sultana', '01933-214524', pIrani6, 4, 198, []),
-    makeOrder('ord_d25', 5, 20, 'Shafiq Rahman', '01719-880125', pIrani30, 2, 945, []),
+    makeOrder('ord_d1', 0, 6, 'Tanvir Ahmed', '01711-234501', pIrani30, 2, 945, { channel: 'Organic' }),
+    makeOrder('ord_d2', 0, 14, 'Nusrat Jahan', '01819-445602', pOud6, 4, 308, { channel: 'Instagram' }),
+    makeOrder('ord_d3', 0, 24, 'Rashed Karim', '01912-887103', pIrani6, 3, 198, { channel: 'WhatsApp' }),
+    makeOrder('ord_d4', 1, 5, 'Rafiqul Islam', '01712-450121', pIrani30, 2, 945, { channel: 'Facebook Ad' }),
+    makeOrder('ord_d5', 1, 12, 'Farhana Islam', '01678-332105', pOud6, 3, 308, { channel: 'Referral' }),
+    makeOrder('ord_d6', 1, 19, 'Mehedi Hasan', '01791-554206', pIrani6, 5, 198, { channel: 'Organic' }),
+    makeOrder('ord_d7', 2, 4, 'Rafiqul Islam', '01712-450121', pOud6, 2, 308, { channel: 'WhatsApp', paymentMethod: 'bKash' }),
+    makeOrder('ord_d8', 2, 11, 'Sadia Rahman', '01920-663409', pOud6, 5, 308, { channel: 'Facebook Ad' }),
+    makeOrder('ord_d9', 2, 22, 'Kamrul Hasan', '01833-112210', pIrani30, 2, 945, { channel: 'Facebook Ad' }),
+    makeOrder('ord_d10', 3, 3, 'Rafiqul Islam', '01712-450121', pIrani30, 1, 945, { channel: 'WhatsApp', paymentMethod: 'bKash' }),
+    makeOrder('ord_d11', 3, 10, 'Anika Tabassum', '01822-789022', pOud6, 3, 308, { channel: 'Instagram' }),
+    makeOrder('ord_d12', 3, 17, 'Imran Siddiqui', '01755-889914', pIrani30, 4, 945, { channel: 'Facebook Ad', campaign: 'Winter' }),
+    makeOrder('ord_d13', 4, 2, 'Rafiqul Islam', '01712-450121', pIrani6, 2, 198, { channel: 'WhatsApp', paymentMethod: 'Nagad' }),
+    makeOrder('ord_d14', 4, 9, 'Anika Tabassum', '01822-789022', pOud6, 4, 308, { channel: 'Instagram', campaign: 'Winter' }),
+    makeOrder('ord_d15', 4, 16, 'Faisal Mahmood', '01730-119918', pIrani30, 3, 945, { channel: 'Facebook Ad', campaign: 'Winter' }),
+    makeOrder('ord_d16', 4, 21, 'Tarek Aziz', '01845-228819', pIrani6, 6, 198, { channel: 'Organic' }),
+    // Current month orders (incl. 1 Pending COD so Pending COD card lights up!)
+    makeOrder('ord_d17', 5, 3, 'Rafiqul Islam', '01712-450121', pIrani30, 2, 945, {
+      channel: 'WhatsApp',
+      paymentMethod: 'bKash',
+      campaign: 'Winter',
+    }),
+    makeOrder('ord_d18', 5, 8, 'Anika Tabassum', '01822-789022', pOud6, 3, 308, {
+      channel: 'Instagram',
+      paymentMethod: 'bKash',
+      campaign: 'Winter',
+    }),
+    makeOrder('ord_d19', 5, 12, 'Zahirul Haque', '01760-654323', pIrani30, 2, 945, {
+      channel: 'Facebook Ad',
+      status: 'Shipped',
+      paymentMethod: 'COD',
+      advancePaid: 120,
+      deliveryCharge: 120,
+      trackingId: 'SF-88241',
+      campaign: 'Winter',
+    }),
+    makeOrder('ord_d20', 5, 16, 'Marium Sultana', '01933-214524', pIrani6, 4, 198, {
+      channel: 'Organic',
+      status: 'Pending',
+      paymentMethod: 'COD',
+      advancePaid: 0,
+      deliveryCharge: 80,
+    }),
+  ];
+
+  // Sample operating expenses so True Net Profit vs Gross Profit shines immediately
+  const expenses = [
+    { id: 'exp_d1', date: dateInMonth(months[4], 15), category: 'Meta / FB Ads', title: 'Winter Campaign Boost', amount: 2800, isDemo: true },
+    { id: 'exp_d2', date: dateInMonth(months[5], 4), category: 'Meta / FB Ads', title: 'Irani Bakhur Video Ad', amount: 2200, isDemo: true },
+    { id: 'exp_d3', date: dateInMonth(months[5], 11), category: 'Labels & Stickers', title: 'Gold foil bottle labels', amount: 650, isDemo: true },
+  ];
+
+  // Sample maceration batch ready to bottle so user sees the countdown badge!
+  const batches = [
+    {
+      id: 'bat_d1',
+      name: 'Irani Bakhur EDP 30% #12',
+      oilId: 'inv_irani_bakhur',
+      oilName: 'Irani Bakhur',
+      bottleSize: 30,
+      bottleCount: 10,
+      oilPct: 30,
+      ipmPct: 10,
+      alcoholPct: 60,
+      oilUsed: 90,
+      ipmUsed: 30,
+      alcoholUsed: 180,
+      mixDate: addDaysISO(today, -22),
+      restDays: 21,
+      readyDate: addDaysISO(today, -1),
+      status: 'Ready',
+      isDemo: true,
+    },
   ];
 
   return {
     inventory,
     products,
     orders,
+    expenses,
+    batches,
+    suppliers,
+    adjustments: [],
+    customers,
     meta: {
       id: 'app_meta',
       initializedAt: nowIso,
       demoSeeded: true,
       notificationsEnabled: false,
       lastBackupAt: null,
+      monthlyProfitGoal: 25000,
+      defaultDeliveryCharge: 100,
+      estimatedAdCostPerOrder: 120,
+      loyaltyOrdersRequired: 5,
+      lang: 'en',
+      pinHash: null,
     },
   };
 }

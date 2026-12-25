@@ -9,8 +9,10 @@ import {
   AlertTriangle,
   CheckCircle2,
   Info,
+  RotateCcw,
 } from 'lucide-react';
 import {
+  DEFAULT_META,
   loadAppState,
   saveAppState,
   exportBackupJSON,
@@ -18,489 +20,613 @@ import {
 } from './db/storage';
 import { createSeedData } from './db/seedData';
 import {
+  STOCK_INACTIVE_STATUSES,
+  formatBDT,
+  formatQty,
   generateId,
+  getCurrentMonthKey,
+  getTodayISO,
   isItemLowStock,
   isItemOutOfStock,
+  isOrderActive,
   round2,
-  formatQty,
 } from './utils/constants';
+import { t } from './utils/i18n';
 import {
   requestNotificationPermission,
   sendLowStockNotification,
 } from './utils/notifications';
+import { exportExpensesCSV, exportInventoryCSV, exportOrdersCSV } from './utils/csv';
+import { generateMonthlyBalanceSheetPDF } from './utils/pdfReport';
 import { DashboardView } from './components/DashboardView';
 import { InventoryView } from './components/InventoryView';
 import { OrdersView } from './components/OrdersView';
 import { AnalyticsView } from './components/AnalyticsView';
-import { InventoryItemModal, RestockModal } from './components/InventoryModals';
-import { ProductModal } from './components/ProductModal';
+import { InventoryItemModal, RestockModal, StockAdjustModal } from './components/InventoryModals';
+import { BottleBatchModal, ProductModal } from './components/ProductModal';
 import { OrderModal } from './components/OrderModal';
-import {
-  AlertsModal,
-  SettingsModal,
-  ConfirmModal,
-} from './components/AlertsAndSettingsModals';
+import { InvoiceModal } from './components/InvoiceModal';
+import { PinLockScreen } from './components/PinLockScreen';
+import { AlertsModal, ConfirmModal, SettingsModal } from './components/AlertsAndSettingsModals';
+
+const normPhone = (p) => String(p || '').replace(/\D/g, '');
 
 export default function App() {
   const [loaded, setLoaded] = useState(false);
+  const [unlocked, setUnlocked] = useState(false);
+
   const [inventory, setInventory] = useState([]);
   const [products, setProducts] = useState([]);
   const [orders, setOrders] = useState([]);
-  const [meta, setMeta] = useState({
-    id: 'app_meta',
-    demoSeeded: false,
-    notificationsEnabled: false,
-  });
+  const [expenses, setExpenses] = useState([]);
+  const [batches, setBatches] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
+  const [adjustments, setAdjustments] = useState([]);
+  const [customers, setCustomers] = useState([]);
+  const [meta, setMeta] = useState(DEFAULT_META);
 
   const [activeTab, setActiveTab] = useState('dashboard');
   const [inventorySubTab, setInventorySubTab] = useState('stock');
+  const [ordersSubTab, setOrdersSubTab] = useState('orders');
 
-  // Modals state
+  // Modals
   const [invModal, setInvModal] = useState({ open: false, item: null });
   const [restockModal, setRestockModal] = useState({ open: false, item: null });
+  const [adjustModal, setAdjustModal] = useState({ open: false, item: null });
   const [prodModal, setProdModal] = useState({ open: false, product: null });
-  const [orderModal, setOrderModal] = useState({
-    open: false,
-    order: null,
-    defaultProductId: null,
-  });
+  const [bottleModal, setBottleModal] = useState({ open: false, product: null });
+  const [orderModal, setOrderModal] = useState({ open: false, order: null, defaultProductId: null });
+  const [invoiceModal, setInvoiceModal] = useState({ open: false, order: null });
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [confirmState, setConfirmState] = useState({
-    open: false,
-    title: '',
-    message: '',
-    confirmLabel: 'Confirm',
-    danger: true,
-    onConfirm: null,
-  });
+  const [confirmState, setConfirmState] = useState({ open: false, title: '', message: '', confirmLabel: 'Confirm', danger: true, onConfirm: null });
 
-  // Toasts
+  // Toasts with 5-second Undo
   const [toasts, setToasts] = useState([]);
-  const toastTimerRef = useRef(new Map());
-
-  // PWA install prompt
+  const toastTimers = useRef(new Map());
   const [installPrompt, setInstallPrompt] = useState(null);
 
-  const pushToast = useCallback((message, type = 'info') => {
-    const id = generateId('toast');
-    setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
-    const timer = setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-      toastTimerRef.current.delete(id);
-    }, 3600);
-    toastTimerRef.current.set(id, timer);
+  const lang = meta.lang || 'en';
+
+  const dismissToast = useCallback((id) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+    const timer = toastTimers.current.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      toastTimers.current.delete(id);
+    }
   }, []);
 
-  // Load initial state from IndexedDB
+  const pushToast = useCallback((message, type = 'info', onUndo = null) => {
+    const id = generateId('toast');
+    setToasts((prev) => [...prev.slice(-3), { id, message, type, onUndo }]);
+    const timer = setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+      toastTimers.current.delete(id);
+    }, onUndo ? 5500 : 3500);
+    toastTimers.current.set(id, timer);
+  }, []);
+
+  // Load persisted state from IndexedDB v2
   useEffect(() => {
     let active = true;
     loadAppState().then((state) => {
       if (!active) return;
-      setInventory(state.inventory || []);
-      setProducts(state.products || []);
-      setOrders(state.orders || []);
-      setMeta(state.meta || { id: 'app_meta', demoSeeded: false });
+      setInventory(state.inventory);
+      setProducts(state.products);
+      setOrders(state.orders);
+      setExpenses(state.expenses);
+      setBatches(state.batches);
+      setSuppliers(state.suppliers);
+      setAdjustments(state.adjustments);
+      setCustomers(state.customers);
+      setMeta(state.meta);
+      setUnlocked(!state.meta?.pinHash);
       setLoaded(true);
     });
-    return () => {
-      active = false;
-    };
+    return () => { active = false; };
   }, []);
 
-  // Persist on change
+  // Persist on state changes
   useEffect(() => {
     if (!loaded) return;
-    saveAppState({ inventory, products, orders, meta });
-  }, [loaded, inventory, products, orders, meta]);
+    saveAppState({ inventory, products, orders, expenses, batches, suppliers, adjustments, customers, meta });
+  }, [loaded, inventory, products, orders, expenses, batches, suppliers, adjustments, customers, meta]);
 
-  // Capture PWA beforeinstallprompt
+  // PWA install prompt
   useEffect(() => {
-    const handler = (e) => {
-      e.preventDefault();
-      setInstallPrompt(e);
-    };
+    const handler = (e) => { e.preventDefault(); setInstallPrompt(e); };
     window.addEventListener('beforeinstallprompt', handler);
     return () => window.removeEventListener('beforeinstallprompt', handler);
   }, []);
 
   const lowStockItems = useMemo(
-    () =>
-      inventory
-        .filter(isItemLowStock)
-        .sort((a, b) => (Number(a.stock) || 0) - (Number(b.stock) || 0)),
+    () => inventory.filter(isItemLowStock).sort((a, b) => (Number(a.stock) || 0) - (Number(b.stock) || 0)),
     [inventory]
   );
-
-  const hasCriticalAlert = useMemo(
-    () => lowStockItems.some(isItemOutOfStock),
-    [lowStockItems]
-  );
-
+  const hasCriticalAlert = useMemo(() => lowStockItems.some(isItemOutOfStock), [lowStockItems]);
   const hasDemoData = useMemo(
     () =>
       Boolean(meta.demoSeeded) ||
       inventory.some((i) => i.isDemo) ||
       products.some((p) => p.isDemo) ||
-      orders.some((o) => o.isDemo),
-    [meta.demoSeeded, inventory, products, orders]
+      orders.some((o) => o.isDemo) ||
+      expenses.some((e) => e.isDemo),
+    [meta.demoSeeded, inventory, products, orders, expenses]
   );
 
   const goToTab = useCallback((tab, subTab) => {
     setActiveTab(tab);
-    if (tab === 'inventory' && subTab) {
-      setInventorySubTab(subTab);
-    }
+    if (tab === 'inventory' && subTab) setInventorySubTab(subTab);
+    if (tab === 'orders' && subTab) setOrdersSubTab(subTab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const handleUpdateMeta = useCallback((patch) => {
+    setMeta((prev) => ({ ...prev, ...patch }));
+    if (patch.pinHash === null) pushToast('PIN lock disabled', 'info');
+    else if (patch.pinHash) pushToast('4-digit PIN lock enabled', 'success');
+    else if (patch.lang) pushToast(patch.lang === 'bn' ? 'বাংলা চালু হয়েছে' : 'Switched to English', 'info');
+    else pushToast('Settings saved', 'success');
+  }, [pushToast]);
+
+  // Helper to apply/restore stock for an order
+  const applyOrderStock = useCallback((invList, prodList, deductions, readyDeductions, sign) => {
+    const nextInv = invList.map((it) => {
+      const match = (deductions || []).find((d) => d.itemId === it.id);
+      if (!match) return it;
+      const next = round2(Math.max(0, (Number(it.stock) || 0) + sign * (Number(match.quantity) || 0)));
+      return { ...it, stock: next, updatedAt: new Date().toISOString() };
+    });
+    const nextProd = prodList.map((p) => {
+      const match = (readyDeductions || []).find((d) => d.productId === p.id);
+      if (!match) return p;
+      return { ...p, readyStock: Math.max(0, Math.round((Number(p.readyStock) || 0) + sign * (Number(match.quantity) || 0))) };
+    });
+    return { nextInv, nextProd };
+  }, []);
+
   // Inventory CRUD
-  const handleSaveInventory = useCallback(
-    (payload) => {
-      const nowIso = new Date().toISOString();
-      if (payload.id) {
-        const prevItem = inventory.find((i) => i.id === payload.id);
-        const updatedItem = {
-          ...prevItem,
-          ...payload,
-          isDemo: false,
-          updatedAt: nowIso,
-        };
-        setInventory((prev) => prev.map((it) => (it.id === payload.id ? updatedItem : it)));
-        setInvModal({ open: false, item: null });
-        pushToast(`Updated ${payload.name}`, 'success');
-
-        if (isItemLowStock(updatedItem) && (!prevItem || !isItemLowStock(prevItem) || updatedItem.stock < prevItem.stock)) {
-          pushToast(
-            `Low stock alert: ${updatedItem.name} (${formatQty(updatedItem.stock, updatedItem.unit)})`,
-            'warning'
-          );
-          sendLowStockNotification([updatedItem]);
-        }
-      } else {
-        const newItem = {
-          ...payload,
-          id: generateId('inv'),
-          isDemo: false,
-          updatedAt: nowIso,
-        };
-        setInventory((prev) => [newItem, ...prev]);
-        setInvModal({ open: false, item: null });
-        pushToast(`Added ${newItem.name} to inventory`, 'success');
-        if (isItemLowStock(newItem)) {
-          pushToast(
-            `Low stock alert: ${newItem.name} is below threshold`,
-            'warning'
-          );
-          sendLowStockNotification([newItem]);
-        }
+  const handleSaveInventory = useCallback((payload) => {
+    const nowIso = new Date().toISOString();
+    if (payload.id) {
+      const prevItem = inventory.find((i) => i.id === payload.id);
+      const nextHistory = Array.isArray(prevItem?.priceHistory) ? [...prevItem.priceHistory] : [];
+      if (prevItem && Number(prevItem.costPerUnit) !== Number(payload.costPerUnit)) {
+        nextHistory.push({ date: getTodayISO(), costPerUnit: Number(payload.costPerUnit) });
       }
-    },
-    [inventory, pushToast]
-  );
+      const updated = { ...prevItem, ...payload, priceHistory: nextHistory, isDemo: false, updatedAt: nowIso };
+      setInventory((prev) => prev.map((it) => (it.id === payload.id ? updated : it)));
+      setInvModal({ open: false, item: null });
+      pushToast(`Updated ${payload.name}`, 'success');
+      if (isItemLowStock(updated) && (!prevItem || updated.stock < prevItem.stock)) {
+        pushToast(`Low stock: ${updated.name} (${formatQty(updated.stock, updated.unit)})`, 'warning');
+        sendLowStockNotification([updated]);
+      }
+    } else {
+      const newItem = {
+        ...payload,
+        id: generateId('inv'),
+        priceHistory: [{ date: getTodayISO(), costPerUnit: Number(payload.costPerUnit) }],
+        isDemo: false,
+        updatedAt: nowIso,
+      };
+      setInventory((prev) => [newItem, ...prev]);
+      setInvModal({ open: false, item: null });
+      pushToast(`Added ${newItem.name}`, 'success');
+      if (isItemLowStock(newItem)) sendLowStockNotification([newItem]);
+    }
+  }, [inventory, pushToast]);
 
-  const handleRestock = useCallback(
-    (itemId, amountToAdd, newCostPerUnit) => {
-      const target = inventory.find((it) => it.id === itemId);
-      if (!target) return;
-      const nextStock = round2((Number(target.stock) || 0) + Number(amountToAdd));
+  const handleRestock = useCallback((itemId, amountToAdd, newCostPerUnit, opts = {}) => {
+    const target = inventory.find((it) => it.id === itemId);
+    if (!target) return;
+    const prevSnapshot = [...inventory];
+    const nextStock = round2((Number(target.stock) || 0) + Number(amountToAdd));
+    const history = Array.isArray(target.priceHistory) ? [...target.priceHistory] : [];
+    history.push({ date: opts.date || getTodayISO(), costPerUnit: newCostPerUnit, qty: amountToAdd, supplierId: opts.supplierId || '', note: opts.note || '' });
+
+    setInventory((prev) =>
+      prev.map((it) =>
+        it.id === itemId
+          ? { ...it, stock: nextStock, costPerUnit: newCostPerUnit, supplierId: opts.supplierId || it.supplierId, priceHistory: history, updatedAt: new Date().toISOString() }
+          : it
+      )
+    );
+    setRestockModal({ open: false, item: null });
+    pushToast(`Restocked ${target.name} (+${formatQty(amountToAdd, target.unit)})`, 'success', () => {
+      setInventory(prevSnapshot);
+      pushToast('Restock undone', 'info');
+    });
+  }, [inventory, pushToast]);
+
+  const handleAdjustInventory = useCallback((itemId, delta, reason, note) => {
+    const target = inventory.find((it) => it.id === itemId);
+    if (!target) return;
+    const prevInv = [...inventory];
+    const prevAdj = [...adjustments];
+    const nextStock = round2(Math.max(0, (Number(target.stock) || 0) + delta));
+    const updatedItem = { ...target, stock: nextStock, updatedAt: new Date().toISOString() };
+    const adjEntry = {
+      id: generateId('adj'),
+      itemId,
+      itemName: target.name,
+      unit: target.unit,
+      delta,
+      reason,
+      note,
+      date: getTodayISO(),
+    };
+    setInventory((prev) => prev.map((it) => (it.id === itemId ? updatedItem : it)));
+    setAdjustments((prev) => [...prev, adjEntry]);
+    setAdjustModal({ open: false, item: null });
+    pushToast(`Adjusted ${target.name} (${delta > 0 ? '+' : ''}${formatQty(delta, target.unit)})`, 'info', () => {
+      setInventory(prevInv);
+      setAdjustments(prevAdj);
+      pushToast('Adjustment undone', 'info');
+    });
+    if (isItemLowStock(updatedItem) && delta < 0) sendLowStockNotification([updatedItem]);
+  }, [inventory, adjustments, pushToast]);
+
+  const handleDeleteInventory = useCallback((item) => {
+    setConfirmState({
+      open: true,
+      title: 'Delete Inventory Item?',
+      message: `Remove "${item.name}" from inventory? It will be unlinked from product BOMs.`,
+      confirmLabel: 'Delete Item',
+      danger: true,
+      onConfirm: () => {
+        const prevInv = [...inventory];
+        const prevProds = [...products];
+        setInventory((prev) => prev.filter((it) => it.id !== item.id));
+        setProducts((prev) => prev.map((p) => ({ ...p, bom: (p.bom || []).filter((l) => l.itemId !== item.id) })));
+        pushToast(`Deleted ${item.name}`, 'info', () => {
+          setInventory(prevInv);
+          setProducts(prevProds);
+        });
+      },
+    });
+  }, [inventory, products, pushToast]);
+
+  // Products & Ready Stock Bottling
+  const handleSaveProduct = useCallback((payload) => {
+    const nowIso = new Date().toISOString();
+    if (payload.id) {
+      setProducts((prev) => prev.map((p) => (p.id === payload.id ? { ...p, ...payload, isDemo: false, updatedAt: nowIso } : p)));
+      pushToast(`Updated ${payload.name}`, 'success');
+    } else {
+      setProducts((prev) => [{ ...payload, id: generateId('prod'), isDemo: false, updatedAt: nowIso }, ...prev]);
+      pushToast(`Created ${payload.name}`, 'success');
+    }
+    setProdModal({ open: false, product: null });
+  }, [pushToast]);
+
+  const handleBottleProduct = useCallback((productId, count, lines) => {
+    const prevInv = [...inventory];
+    const prevProds = [...products];
+    const nextInv = inventory.map((it) => {
+      const m = lines.find((l) => l.itemId === it.id);
+      if (!m) return it;
+      return { ...it, stock: round2(Math.max(0, (Number(it.stock) || 0) - m.needed)), updatedAt: new Date().toISOString() };
+    });
+    setInventory(nextInv);
+    setProducts((prev) => prev.map((p) => (p.id === productId ? { ...p, readyStock: (Number(p.readyStock) || 0) + count } : p)));
+    setBottleModal({ open: false, product: null });
+    pushToast(`Bottled ${count} pcs into Ready Stock`, 'success', () => {
+      setInventory(prevInv);
+      setProducts(prevProds);
+    });
+  }, [inventory, products, pushToast]);
+
+  const handleDeleteProduct = useCallback((product) => {
+    setConfirmState({
+      open: true,
+      title: 'Delete Product?',
+      message: `Remove "${product.name}"? Past orders remain safe for analytics.`,
+      confirmLabel: 'Delete Product',
+      danger: true,
+      onConfirm: () => {
+        setProducts((prev) => prev.filter((p) => p.id !== product.id));
+        pushToast(`Deleted ${product.name}`, 'info');
+      },
+    });
+  }, [pushToast]);
+
+  // Lab Batches
+  const handleCreateBatch = useCallback((batchData, deductions) => {
+    const newBatch = { ...batchData, id: generateId('bat'), isDemo: false };
+    setBatches((prev) => [newBatch, ...prev]);
+    if (deductions.length > 0) {
       setInventory((prev) =>
-        prev.map((it) =>
-          it.id === itemId
-            ? {
-                ...it,
-                stock: nextStock,
-                costPerUnit: newCostPerUnit,
-                updatedAt: new Date().toISOString(),
-              }
-            : it
+        prev.map((it) => {
+          const m = deductions.find((d) => d.itemId === it.id);
+          if (!m) return it;
+          return { ...it, stock: round2(Math.max(0, (Number(it.stock) || 0) - m.quantity)), updatedAt: new Date().toISOString() };
+        })
+      );
+    }
+    pushToast(`Started batch: ${newBatch.name}`, 'success');
+  }, [pushToast]);
+
+  const handleUpdateBatchStatus = useCallback((id, status) => {
+    setBatches((prev) => prev.map((b) => (b.id === id ? { ...b, status } : b)));
+    pushToast(`Batch marked ${status}`, 'success');
+  }, [pushToast]);
+
+  const handleDeleteBatch = useCallback((id) => {
+    setBatches((prev) => prev.filter((b) => b.id !== id));
+    pushToast('Batch removed', 'info');
+  }, [pushToast]);
+
+  // Suppliers
+  const handleSaveSupplier = useCallback((data) => {
+    if (data.id) {
+      setSuppliers((prev) => prev.map((s) => (s.id === data.id ? { ...s, ...data, isDemo: false } : s)));
+      pushToast('Supplier updated', 'success');
+    } else {
+      setSuppliers((prev) => [...prev, { ...data, id: generateId('sup'), isDemo: false }]);
+      pushToast('Supplier added', 'success');
+    }
+  }, [pushToast]);
+
+  const handleDeleteSupplier = useCallback((s) => {
+    setSuppliers((prev) => prev.filter((x) => x.id !== s.id));
+    pushToast(`Removed ${s.name}`, 'info');
+  }, [pushToast]);
+
+  // Customers & Loyalty Cards
+  const handleSaveCustomer = useCallback((data) => {
+    if (data.id) {
+      setCustomers((prev) => prev.map((c) => (c.id === data.id ? { ...c, ...data, isDemo: false } : c)));
+      pushToast('Customer updated', 'success');
+    } else {
+      const existingByPhone = customers.find((c) => normPhone(c.phone) && normPhone(c.phone) === normPhone(data.phone));
+      if (existingByPhone) {
+        setCustomers((prev) => prev.map((c) => (c.id === existingByPhone.id ? { ...c, ...data, id: existingByPhone.id, isDemo: false } : c)));
+      } else {
+        setCustomers((prev) => [...prev, { ...data, id: generateId('cust'), isDemo: false }]);
+      }
+      pushToast('Loyalty customer saved', 'success');
+    }
+  }, [customers, pushToast]);
+
+  // Expenses
+  const handleAddExpense = useCallback((data) => {
+    setExpenses((prev) => [{ ...data, id: generateId('exp'), isDemo: false }, ...prev]);
+    pushToast(`Logged expense: ${data.title}`, 'success');
+  }, [pushToast]);
+
+  const handleDeleteExpense = useCallback((exp) => {
+    const prevExp = [...expenses];
+    setExpenses((prev) => prev.filter((e) => e.id !== exp.id));
+    pushToast(`Deleted ${exp.title}`, 'info', () => {
+      setExpenses(prevExp);
+      pushToast('Expense restored', 'info');
+    });
+  }, [expenses, pushToast]);
+
+  // Orders CRUD + Loyalty redemption + Auto BOM & Ready Stock restoration
+  const handleSaveOrder = useCallback((payload) => {
+    const nowIso = new Date().toISOString();
+    const prevOrder = payload.id ? orders.find((o) => o.id === payload.id) : null;
+    const beforeStockMap = new Map(inventory.map((i) => [i.id, Number(i.stock) || 0]));
+
+    let nextInv = [...inventory];
+    let nextProds = [...products];
+
+    // 1. Restore previous order deductions if editing
+    if (prevOrder && prevOrder.stockApplied) {
+      const restored = applyOrderStock(nextInv, nextProds, prevOrder.deductions, prevOrder.readyDeductions, +1);
+      nextInv = restored.nextInv;
+      nextProds = restored.nextProd;
+    }
+
+    // 2. Apply new deductions if active
+    if (payload.stockApplied) {
+      const applied = applyOrderStock(nextInv, nextProds, payload.deductions, payload.readyDeductions, -1);
+      nextInv = applied.nextInv;
+      nextProds = applied.nextProd;
+    }
+
+    setInventory(nextInv);
+    setProducts(nextProds);
+
+    // 3. Adjust customer's loyalty rewardsRedeemed counter
+    const deltaRedeemed = (Number(payload.redeemedRewardsCount) || 0) - (Number(prevOrder?.redeemedRewardsCount) || 0);
+    if (deltaRedeemed !== 0 && normPhone(payload.phone)) {
+      setCustomers((prev) =>
+        prev.map((c) =>
+          normPhone(c.phone) === normPhone(payload.phone)
+            ? { ...c, rewardsRedeemed: Math.max(0, (Number(c.rewardsRedeemed) || 0) + deltaRedeemed) }
+            : c
         )
       );
-      setRestockModal({ open: false, item: null });
+    }
+
+    // 4. Save order
+    if (prevOrder) {
+      setOrders((prev) => prev.map((o) => (o.id === prevOrder.id ? { ...o, ...payload, isDemo: false, updatedAt: nowIso } : o)));
+      pushToast('Order updated & inventory recalculated', 'success');
+    } else {
+      const newOrder = { ...payload, id: generateId('ord'), isDemo: false, createdAt: nowIso };
+      setOrders((prev) => [newOrder, ...prev]);
       pushToast(
-        `Restocked ${target.name} (+${formatQty(amountToAdd, target.unit)} → ${formatQty(nextStock, target.unit)})`,
+        payload.stockApplied ? `Order logged (${payload.items.length} item${payload.items.length > 1 ? 's' : ''}) · Stock updated` : `Order saved as ${payload.status}`,
         'success'
       );
-    },
-    [inventory, pushToast]
-  );
+    }
 
-  const handleDeleteInventory = useCallback(
-    (item) => {
-      setConfirmState({
-        open: true,
-        title: 'Delete Inventory Item?',
-        message: `Remove "${item.name}" from inventory? It will also be unlinked from any product recipes (BOM).`,
-        confirmLabel: 'Delete Item',
-        danger: true,
-        onConfirm: () => {
-          setInventory((prev) => prev.filter((it) => it.id !== item.id));
-          setProducts((prev) =>
-            prev.map((p) => ({
-              ...p,
-              bom: (p.bom || []).filter((line) => line.itemId !== item.id),
-            }))
-          );
-          pushToast(`Deleted ${item.name}`, 'info');
-        },
+    setOrderModal({ open: false, order: null, defaultProductId: null });
+
+    // 5. Low-stock alert trigger
+    if (payload.stockApplied) {
+      const triggered = nextInv.filter((it) => {
+        const was = beforeStockMap.get(it.id);
+        return (payload.deductions || []).some((d) => d.itemId === it.id) && isItemLowStock(it) && it.stock < was;
       });
-    },
-    [pushToast]
-  );
-
-  // Product CRUD
-  const handleSaveProduct = useCallback(
-    (payload) => {
-      const nowIso = new Date().toISOString();
-      if (payload.id) {
-        setProducts((prev) =>
-          prev.map((p) =>
-            p.id === payload.id ? { ...p, ...payload, isDemo: false, updatedAt: nowIso } : p
-          )
-        );
-        pushToast(`Updated product ${payload.name}`, 'success');
-      } else {
-        setProducts((prev) => [
-          { ...payload, id: generateId('prod'), isDemo: false, updatedAt: nowIso },
-          ...prev,
-        ]);
-        pushToast(`Created product ${payload.name}`, 'success');
+      if (triggered.length > 0) {
+        pushToast(`Shortage alert: ${triggered.map((x) => `${x.name} (${formatQty(x.stock, x.unit)})`).join(', ')}`, 'warning');
+        sendLowStockNotification(triggered);
       }
-      setProdModal({ open: false, product: null });
-    },
-    [pushToast]
-  );
+    }
+  }, [inventory, products, orders, applyOrderStock, pushToast]);
 
-  const handleDeleteProduct = useCallback(
-    (product) => {
-      setConfirmState({
-        open: true,
-        title: 'Delete Product?',
-        message: `Remove "${product.name}" from the catalog? Past orders will remain intact for analytics.`,
-        confirmLabel: 'Delete Product',
-        danger: true,
-        onConfirm: () => {
-          setProducts((prev) => prev.filter((p) => p.id !== product.id));
-          pushToast(`Deleted ${product.name}`, 'info');
-        },
-      });
-    },
-    [pushToast]
-  );
+  const handleChangeOrderStatus = useCallback((order, nextStatus) => {
+    const wasInactive = STOCK_INACTIVE_STATUSES.includes(order.status || 'Delivered');
+    const nowInactive = STOCK_INACTIVE_STATUSES.includes(nextStatus);
 
-  // Orders CRUD with exact automatic stock deduction, recalculation & restoration
-  const handleSaveOrder = useCallback(
-    (payload) => {
-      const nowIso = new Date().toISOString();
-      const prevOrder = payload.id ? orders.find((o) => o.id === payload.id) : null;
+    let nextStockApplied = Boolean(order.stockApplied);
+    if (!wasInactive && nowInactive && order.stockApplied) {
+      const restored = applyOrderStock(inventory, products, order.deductions, order.readyDeductions, +1);
+      setInventory(restored.nextInv);
+      setProducts(restored.nextProd);
+      nextStockApplied = false;
+      pushToast(`Marked ${nextStatus} — stock restored`, 'info');
+    } else if (wasInactive && !nowInactive && !order.stockApplied && (order.deductions?.length || order.readyDeductions?.length)) {
+      const deducted = applyOrderStock(inventory, products, order.deductions, order.readyDeductions, -1);
+      setInventory(deducted.nextInv);
+      setProducts(deducted.nextProd);
+      nextStockApplied = true;
+      pushToast(`Reopened as ${nextStatus} — stock re-deducted`, 'success');
+    } else {
+      pushToast(`Order status → ${nextStatus}`, 'success');
+    }
 
-      // Clone inventory map to compute accurate stock delta
-      const nextInventoryMap = new Map(inventory.map((it) => [it.id, { ...it }]));
-      const beforeStockMap = new Map(inventory.map((it) => [it.id, Number(it.stock) || 0]));
+    setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, status: nextStatus, stockApplied: nextStockApplied } : o)));
+  }, [inventory, products, applyOrderStock, pushToast]);
 
-      // 1. If editing an existing order that previously deducted stock, restore it first
-      if (prevOrder && prevOrder.stockApplied && Array.isArray(prevOrder.deductions)) {
-        for (const d of prevOrder.deductions) {
-          const item = nextInventoryMap.get(d.itemId);
-          if (item) {
-            item.stock = round2((Number(item.stock) || 0) + (Number(d.quantity) || 0));
-          }
-        }
-      }
+  const handleDeleteOrder = useCallback((order) => {
+    const prevOrders = [...orders];
+    const prevInv = [...inventory];
+    const prevProds = [...products];
+    const prevCusts = [...customers];
 
-      // 2. Deduct new quantities for every linked component
-      const appliedDeductions = [];
-      for (const d of payload.deductions || []) {
-        const item = nextInventoryMap.get(d.itemId);
-        if (!item) continue;
-        const deductionQty = Number(d.quantity) || 0;
-        item.stock = round2(Math.max(0, (Number(item.stock) || 0) - deductionQty));
-        item.updatedAt = nowIso;
-        appliedDeductions.push({
-          itemId: item.id,
-          itemName: item.name,
-          quantity: deductionQty,
-          unit: item.unit,
-        });
-      }
+    if (order.stockApplied) {
+      const restored = applyOrderStock(inventory, products, order.deductions, order.readyDeductions, +1);
+      setInventory(restored.nextInv);
+      setProducts(restored.nextProd);
+    }
+    if (order.redeemedRewardsCount > 0 && normPhone(order.phone)) {
+      setCustomers((prev) =>
+        prev.map((c) =>
+          normPhone(c.phone) === normPhone(order.phone)
+            ? { ...c, rewardsRedeemed: Math.max(0, (Number(c.rewardsRedeemed) || 0) - order.redeemedRewardsCount) }
+            : c
+        )
+      );
+    }
+    setOrders((prev) => prev.filter((o) => o.id !== order.id));
+    pushToast(order.stockApplied ? 'Order deleted & stock restored' : 'Order deleted', 'info', () => {
+      setOrders(prevOrders);
+      setInventory(prevInv);
+      setProducts(prevProds);
+      setCustomers(prevCusts);
+      pushToast('Order restored', 'info');
+    });
+  }, [orders, inventory, products, customers, applyOrderStock, pushToast]);
 
-      const nextInventory = Array.from(nextInventoryMap.values());
-      setInventory(nextInventory);
+  // Copy Today's Summary
+  const handleCopySummary = useCallback(() => {
+    const today = getTodayISO();
+    const todayOrders = orders.filter((o) => o.orderDate === today && isOrderActive(o));
+    const rev = todayOrders.reduce((s, o) => s + (Number(o.totalRevenue) || 0), 0);
+    const prof = todayOrders.reduce((s, o) => s + (Number(o.netProfit) || 0), 0);
+    const due = orders.filter(isOrderActive).reduce((s, o) => s + Math.max(0, Number(o.dueAmount) || 0), 0);
+    const text = [
+      `Arcanum of Al Naqwa Fragrances — Daily Summary (${today})`,
+      `Orders Today: ${todayOrders.length}`,
+      `Revenue Today: ${formatBDT(rev)}`,
+      `Profit Today: ${formatBDT(prof)}`,
+      `Total Pending COD: ${formatBDT(due)}`,
+      `Low Stock Items (${lowStockItems.length}): ${lowStockItems.map((i) => `${i.name} (${formatQty(i.stock, i.unit)})`).join(', ') || 'None'}`,
+    ].join('\n');
+    navigator.clipboard?.writeText(text).then(
+      () => pushToast("Today's summary copied!", 'success'),
+      () => pushToast('Could not copy to clipboard', 'warning')
+    );
+  }, [orders, lowStockItems, pushToast]);
 
-      // 3. Save order record
-      if (prevOrder) {
-        setOrders((prev) =>
-          prev.map((o) =>
-            o.id === prevOrder.id
-              ? {
-                  ...o,
-                  ...payload,
-                  deductions: appliedDeductions,
-                  stockApplied: true,
-                  isDemo: false,
-                  updatedAt: nowIso,
-                }
-              : o
-          )
-        );
-        pushToast(`Order updated & inventory recalculated`, 'success');
-      } else {
-        const newOrder = {
-          ...payload,
-          id: generateId('ord'),
-          deductions: appliedDeductions,
-          stockApplied: true,
-          isDemo: false,
-          createdAt: nowIso,
-        };
-        setOrders((prev) => [newOrder, ...prev]);
-        pushToast(
-          appliedDeductions.length > 0
-            ? `Order logged · Deducted ${appliedDeductions.length} stock item${appliedDeductions.length === 1 ? '' : 's'}`
-            : `Order logged for ${payload.customerName}`,
-          'success'
-        );
-      }
-
-      setOrderModal({ open: false, order: null, defaultProductId: null });
-
-      // 4. Trigger shortage alerts for any item that is now at or below threshold
-      const triggeredAlerts = nextInventory.filter((it) => {
-        const wasStock = beforeStockMap.get(it.id);
-        const touched = appliedDeductions.some((d) => d.itemId === it.id);
-        return touched && isItemLowStock(it) && it.stock < wasStock;
-      });
-
-      if (triggeredAlerts.length > 0) {
-        const names = triggeredAlerts
-          .map((it) => `${it.name} (${formatQty(it.stock, it.unit)})`)
-          .join(', ');
-        pushToast(`Shortage alert: ${names}`, 'warning');
-        sendLowStockNotification(triggeredAlerts);
-      }
-    },
-    [inventory, orders, pushToast]
-  );
-
-  const handleDeleteOrder = useCallback(
-    (order) => {
-      const willRestore = order.stockApplied && order.deductions?.length > 0;
-      const restoreSummary = willRestore
-        ? ` Stock will be restored: ${order.deductions
-            .map((d) => `+${formatQty(d.quantity, d.unit)} ${d.itemName}`)
-            .join(', ')}.`
-        : '';
-
-      setConfirmState({
-        open: true,
-        title: 'Delete Order?',
-        message: `Cancel & remove the order for ${order.customerName} (${order.productName} ×${order.quantity})?${restoreSummary}`,
-        confirmLabel: 'Delete Order',
-        danger: true,
-        onConfirm: () => {
-          if (willRestore) {
-            const nowIso = new Date().toISOString();
-            setInventory((prev) =>
-              prev.map((it) => {
-                const match = order.deductions.find((d) => d.itemId === it.id);
-                if (!match) return it;
-                return {
-                  ...it,
-                  stock: round2((Number(it.stock) || 0) + (Number(match.quantity) || 0)),
-                  updatedAt: nowIso,
-                };
-              })
-            );
-          }
-          setOrders((prev) => prev.filter((o) => o.id !== order.id));
-          pushToast(
-            willRestore
-              ? `Order deleted & deducted stock restored`
-              : `Order deleted`,
-            'info'
-          );
-        },
-      });
-    },
-    [pushToast]
-  );
-
-  // Settings / Backup / Demo Controls
+  // Backup / Export / Notifications / Demo
   const handleExportBackup = useCallback(() => {
-    exportBackupJSON({ inventory, products, orders, meta });
+    exportBackupJSON({ inventory, products, orders, expenses, batches, suppliers, adjustments, customers, meta });
     setMeta((prev) => ({ ...prev, lastBackupAt: new Date().toISOString() }));
-    pushToast('Backup downloaded as JSON file', 'success');
-  }, [inventory, products, orders, meta, pushToast]);
+    pushToast('JSON backup downloaded', 'success');
+  }, [inventory, products, orders, expenses, batches, suppliers, adjustments, customers, meta, pushToast]);
 
-  const handleImportBackupFile = useCallback(
-    async (file) => {
-      try {
-        const text = await file.text();
-        const restored = parseBackupJSON(text);
-        setInventory(restored.inventory);
-        setProducts(restored.products);
-        setOrders(restored.orders);
-        setMeta(restored.meta);
-        await saveAppState(restored);
-        pushToast(
-          `Restored ${restored.inventory.length} items, ${restored.products.length} products, ${restored.orders.length} orders`,
-          'success'
-        );
-      } catch (err) {
-        pushToast(err.message || 'Could not import backup file', 'error');
-      }
-    },
-    [pushToast]
-  );
+  const handleImportBackupFile = useCallback(async (file) => {
+    try {
+      const text = await file.text();
+      const restored = parseBackupJSON(text);
+      setInventory(restored.inventory);
+      setProducts(restored.products);
+      setOrders(restored.orders);
+      setExpenses(restored.expenses);
+      setBatches(restored.batches);
+      setSuppliers(restored.suppliers);
+      setAdjustments(restored.adjustments);
+      setCustomers(restored.customers);
+      setMeta(restored.meta);
+      await saveAppState(restored);
+      pushToast(`Restored ${restored.inventory.length} items, ${restored.orders.length} orders`, 'success');
+    } catch (err) {
+      pushToast(err.message || 'Invalid backup file', 'error');
+    }
+  }, [pushToast]);
+
+  const handleExportCurrentPDF = useCallback(async () => {
+    try {
+      await generateMonthlyBalanceSheetPDF({
+        monthKey: getCurrentMonthKey(),
+        orders,
+        expenses,
+        inventory,
+        customers,
+      });
+      pushToast('Monthly Balance Sheet PDF downloaded!', 'success');
+    } catch {
+      pushToast('Could not generate PDF', 'error');
+    }
+  }, [orders, expenses, inventory, customers, pushToast]);
 
   const handleEnableNotifications = useCallback(async () => {
     const result = await requestNotificationPermission();
     if (result === 'granted') {
       setMeta((prev) => ({ ...prev, notificationsEnabled: true }));
-      pushToast('Low-stock push notifications enabled', 'success');
-      await sendLowStockNotification(lowStockItems.length > 0 ? lowStockItems : [], {
-        forceTest: lowStockItems.length === 0,
-      });
-    } else if (result === 'denied') {
-      pushToast('Notifications blocked by browser settings', 'warning');
-    } else {
-      pushToast('Notifications are not supported on this browser', 'info');
-    }
+      pushToast('Push alerts enabled', 'success');
+      await sendLowStockNotification(lowStockItems, { forceTest: lowStockItems.length === 0 });
+    } else pushToast('Notifications unavailable or blocked', 'warning');
   }, [lowStockItems, pushToast]);
 
   const handleTestNotification = useCallback(async () => {
     const ok = await sendLowStockNotification([], { forceTest: true });
-    pushToast(
-      ok ? 'Test notification sent!' : 'Could not send notification. Check permission.',
-      ok ? 'success' : 'warning'
-    );
+    pushToast(ok ? 'Test alert sent!' : 'Check notification permission', ok ? 'success' : 'warning');
   }, [pushToast]);
 
   const handleInstallPWA = useCallback(async () => {
     if (!installPrompt) return;
     installPrompt.prompt();
-    const { outcome } = await installPrompt.userChoice;
-    if (outcome === 'accepted') {
-      pushToast('Al Naqwa installed on your device!', 'success');
-    }
+    await installPrompt.userChoice;
     setInstallPrompt(null);
-  }, [installPrompt, pushToast]);
+  }, [installPrompt]);
 
   const handleClearDemoData = useCallback(() => {
     setConfirmState({
       open: true,
       title: 'Clear Demo Data?',
-      message:
-        'This will remove all pre-loaded sample inventory items, sample products, and sample orders so you can start entering your real stock. Any real items you added will be kept.',
+      message: 'Remove all pre-loaded sample stock, products, orders, expenses, batches, suppliers, and loyalty demo cards? Your real entries are kept.',
       confirmLabel: 'Clear Demo Data',
       danger: true,
       onConfirm: () => {
-        setInventory((prev) => prev.filter((it) => !it.isDemo));
-        setProducts((prev) => prev.filter((p) => !p.isDemo));
-        setOrders((prev) => prev.filter((o) => !o.isDemo));
+        setInventory((p) => p.filter((x) => !x.isDemo));
+        setProducts((p) => p.filter((x) => !x.isDemo));
+        setOrders((p) => p.filter((x) => !x.isDemo));
+        setExpenses((p) => p.filter((x) => !x.isDemo));
+        setBatches((p) => p.filter((x) => !x.isDemo));
+        setSuppliers((p) => p.filter((x) => !x.isDemo));
+        setCustomers((p) => p.filter((x) => !x.isDemo));
         setMeta((prev) => ({ ...prev, demoSeeded: false }));
         setSettingsOpen(false);
-        pushToast('Demo data cleared — ready for your real stock!', 'success');
+        pushToast('Demo data cleared — ready for real stock!', 'success');
       },
     });
   }, [pushToast]);
@@ -509,16 +635,20 @@ export default function App() {
     setConfirmState({
       open: true,
       title: 'Load Sample Demo Data?',
-      message:
-        'Replace your current data with Al Naqwa sample items (including Irani Bakhur 500 ml), products, and 6-month sample orders?',
+      message: 'Replace current data with Arcanum sample items (incl. Irani Bakhur 500 ml & eligible loyalty card)?',
       confirmLabel: 'Load Demo Data',
       danger: false,
       onConfirm: () => {
-        const seed = createSeedData();
-        setInventory(seed.inventory);
-        setProducts(seed.products);
-        setOrders(seed.orders);
-        setMeta(seed.meta);
+        const s = createSeedData();
+        setInventory(s.inventory);
+        setProducts(s.products);
+        setOrders(s.orders);
+        setExpenses(s.expenses);
+        setBatches(s.batches);
+        setSuppliers(s.suppliers);
+        setAdjustments(s.adjustments);
+        setCustomers(s.customers);
+        setMeta((prev) => ({ ...s.meta, pinHash: prev.pinHash, lang: prev.lang }));
         setSettingsOpen(false);
         pushToast('Sample demo data loaded', 'success');
       },
@@ -529,69 +659,47 @@ export default function App() {
     setConfirmState({
       open: true,
       title: 'Reset All Data?',
-      message:
-        'Permanently erase ALL inventory, products, and orders from this device? Consider exporting a JSON backup first.',
+      message: 'Erase ALL inventory, products, orders, expenses, batches, suppliers, and customers from this device?',
       confirmLabel: 'Erase Everything',
       danger: true,
       onConfirm: () => {
         setInventory([]);
         setProducts([]);
         setOrders([]);
-        setMeta({
-          id: 'app_meta',
-          initializedAt: new Date().toISOString(),
-          demoSeeded: false,
-          notificationsEnabled: meta.notificationsEnabled,
-          lastBackupAt: meta.lastBackupAt,
-        });
+        setExpenses([]);
+        setBatches([]);
+        setSuppliers([]);
+        setAdjustments([]);
+        setCustomers([]);
+        setMeta((prev) => ({ ...DEFAULT_META, initializedAt: new Date().toISOString(), lang: prev.lang, pinHash: prev.pinHash }));
         setSettingsOpen(false);
-        pushToast('All data cleared from this device', 'info');
+        pushToast('All data erased', 'info');
       },
     });
-  }, [meta, pushToast]);
+  }, [pushToast]);
 
   if (!loaded) {
     return (
-      <div
-        style={{
-          minHeight: '100dvh',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: 14,
-          background: '#09090B',
-        }}
-      >
-        <img
-          src="./icons/icon-192.png?v=2"
-          alt="Arcanum of Al Naqwa Fragrances"
-          style={{ width: 72, height: 72, borderRadius: 18 }}
-        />
-        <span
-          style={{
-            fontFamily: 'var(--font-display)',
-            fontSize: 22,
-            letterSpacing: '0.04em',
-            color: 'var(--gold)',
-            textAlign: 'center',
-            padding: '0 20px',
-          }}
-        >
+      <div style={{ minHeight: '100dvh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, background: '#09090B' }}>
+        <img src="./icons/icon-192.png?v=2" alt="Arcanum of Al Naqwa Fragrances" style={{ width: 72, height: 72, borderRadius: 18 }} />
+        <span style={{ fontFamily: 'var(--font-display)', fontSize: 22, color: 'var(--gold)', textAlign: 'center', padding: '0 20px' }}>
           Arcanum of Al Naqwa Fragrances
         </span>
       </div>
     );
   }
 
+  if (meta.pinHash && !unlocked) {
+    return <PinLockScreen expectedHash={meta.pinHash} lang={lang} onUnlock={() => setUnlocked(true)} />;
+  }
+
   return (
     <div className="app-shell">
-      {/* Top Header */}
       <header className="app-header">
         <div className="app-header-inner">
           <div className="brand">
             <div className="brand-mark">
-              <img src="./icons/icon-192.png?v=2" alt="Arcanum of Al Naqwa Fragrances logo" />
+              <img src="./icons/icon-192.png?v=2" alt="Arcanum of Al Naqwa Fragrances" />
             </div>
             <div className="brand-text">
               <span className="brand-name">Arcanum of Al Naqwa Fragrances</span>
@@ -602,201 +710,227 @@ export default function App() {
           <div className="header-actions">
             <button
               type="button"
-              className={`icon-btn ${lowStockItems.length > 0 ? 'has-alert' : ''}`}
-              onClick={() => setAlertsOpen(true)}
-              aria-label={`Shortage alerts (${lowStockItems.length})`}
-              title="Shortage Alerts"
+              className="lang-pill"
+              onClick={() => handleUpdateMeta({ lang: lang === 'en' ? 'bn' : 'en' })}
+              title="Switch language"
             >
-              <Bell size={18} />
-              {lowStockItems.length > 0 && (
-                <span className={`notif-badge num ${hasCriticalAlert ? 'critical' : ''}`}>
-                  {lowStockItems.length}
-                </span>
-              )}
+              {lang === 'en' ? 'বাংলা' : 'EN'}
             </button>
             <button
               type="button"
-              className="icon-btn"
-              onClick={() => setSettingsOpen(true)}
-              aria-label="Settings and backup"
-              title="Settings & Backup"
+              className={`icon-btn ${lowStockItems.length > 0 ? 'has-alert' : ''}`}
+              onClick={() => setAlertsOpen(true)}
+              aria-label="Shortage alerts"
             >
+              <Bell size={18} />
+              {lowStockItems.length > 0 && (
+                <span className={`notif-badge num ${hasCriticalAlert ? 'critical' : ''}`}>{lowStockItems.length}</span>
+              )}
+            </button>
+            <button type="button" className="icon-btn" onClick={() => setSettingsOpen(true)} aria-label="Settings">
               <Settings size={18} />
             </button>
           </div>
         </div>
       </header>
 
-      {/* Toasts */}
+      {/* Toasts with 5-second Undo */}
       <div className="toast-container" aria-live="polite">
-        {toasts.map((t) => (
-          <div key={t.id} className={`toast ${t.type}`}>
-            {t.type === 'success' && <CheckCircle2 size={17} style={{ color: '#79cc9d', flexShrink: 0 }} />}
-            {t.type === 'warning' && <AlertTriangle size={17} style={{ color: '#f0b865', flexShrink: 0 }} />}
-            {t.type === 'error' && <AlertTriangle size={17} style={{ color: '#f08989', flexShrink: 0 }} />}
-            {t.type === 'info' && <Info size={17} style={{ color: 'var(--gold)', flexShrink: 0 }} />}
-            <span>{t.message}</span>
+        {toasts.map((toast) => (
+          <div key={toast.id} className={`toast ${toast.type}`}>
+            <div className="toast-left">
+              {toast.type === 'success' && <CheckCircle2 size={16} style={{ color: '#79cc9d', flexShrink: 0 }} />}
+              {toast.type === 'warning' && <AlertTriangle size={16} style={{ color: '#f0b865', flexShrink: 0 }} />}
+              {toast.type === 'error' && <AlertTriangle size={16} style={{ color: '#f08989', flexShrink: 0 }} />}
+              {toast.type === 'info' && <Info size={16} style={{ color: 'var(--gold)', flexShrink: 0 }} />}
+              <span>{toast.message}</span>
+            </div>
+            {toast.onUndo && (
+              <button
+                type="button"
+                className="toast-undo"
+                onClick={() => {
+                  toast.onUndo();
+                  dismissToast(toast.id);
+                }}
+              >
+                <RotateCcw size={11} style={{ marginRight: 3, verticalAlign: -1 }} />
+                {t(lang, 'undo')}
+              </button>
+            )}
           </div>
         ))}
       </div>
 
-      {/* Main Content */}
       <main className="app-main">
         {activeTab === 'dashboard' && (
           <DashboardView
+            lang={lang}
             inventory={inventory}
             orders={orders}
+            expenses={expenses}
+            batches={batches}
+            customers={customers}
+            meta={meta}
             hasDemoData={hasDemoData}
             onNewOrder={() => setOrderModal({ open: true, order: null, defaultProductId: null })}
-            onAddInventory={() => {
-              setActiveTab('inventory');
-              setInventorySubTab('stock');
-              setInvModal({ open: true, item: null });
-            }}
+            onAddInventory={() => { setActiveTab('inventory'); setInventorySubTab('stock'); setInvModal({ open: true, item: null }); }}
             onRestockItem={(item) => setRestockModal({ open: true, item })}
             onGoToTab={goToTab}
             onOpenClearDemo={handleClearDemoData}
+            onExportBackup={handleExportBackup}
+            onCopySummary={handleCopySummary}
           />
         )}
 
         {activeTab === 'inventory' && (
           <InventoryView
+            lang={lang}
             inventory={inventory}
             products={products}
+            orders={orders}
+            batches={batches}
+            adjustments={adjustments}
+            suppliers={suppliers}
             subTab={inventorySubTab}
             onSubTabChange={setInventorySubTab}
             onAddInventory={() => setInvModal({ open: true, item: null })}
             onEditInventory={(item) => setInvModal({ open: true, item })}
             onRestockInventory={(item) => setRestockModal({ open: true, item })}
+            onAdjustInventory={(item) => setAdjustModal({ open: true, item })}
             onDeleteInventory={handleDeleteInventory}
             onAddProduct={() => setProdModal({ open: true, product: null })}
             onEditProduct={(product) => setProdModal({ open: true, product })}
             onDeleteProduct={handleDeleteProduct}
-            onQuickOrderProduct={(product) =>
-              setOrderModal({ open: true, order: null, defaultProductId: product.id })
-            }
+            onBottleProduct={(product) => setBottleModal({ open: true, product })}
+            onQuickOrderProduct={(product) => setOrderModal({ open: true, order: null, defaultProductId: product.id })}
+            onCreateBatch={handleCreateBatch}
+            onUpdateBatchStatus={handleUpdateBatchStatus}
+            onDeleteBatch={handleDeleteBatch}
+            onSaveSupplier={handleSaveSupplier}
+            onDeleteSupplier={handleDeleteSupplier}
           />
         )}
 
         {activeTab === 'orders' && (
           <OrdersView
+            lang={lang}
             orders={orders}
+            expenses={expenses}
+            customers={customers}
+            loyaltyOrdersRequired={meta.loyaltyOrdersRequired}
+            subTab={ordersSubTab}
+            onSubTabChange={setOrdersSubTab}
             onNewOrder={() => setOrderModal({ open: true, order: null, defaultProductId: null })}
-            onEditOrder={(order) =>
-              setOrderModal({ open: true, order, defaultProductId: order.productId })
-            }
+            onEditOrder={(order) => setOrderModal({ open: true, order, defaultProductId: order.productId })}
             onDeleteOrder={handleDeleteOrder}
+            onChangeOrderStatus={handleChangeOrderStatus}
+            onOpenInvoice={(order) => setInvoiceModal({ open: true, order })}
+            onAddExpense={handleAddExpense}
+            onDeleteExpense={handleDeleteExpense}
+            onSaveCustomer={handleSaveCustomer}
+            onStartOrderForCustomer={(cust) =>
+              setOrderModal({
+                open: true,
+                order: { customerName: cust.name, phone: cust.phone, orderDate: getTodayISO(), status: 'Confirmed', items: [], quantity: 1, deliveryCharge: meta.defaultDeliveryCharge },
+                defaultProductId: null,
+              })
+            }
           />
         )}
 
-        {activeTab === 'analytics' && <AnalyticsView orders={orders} />}
+        {activeTab === 'analytics' && (
+          <AnalyticsView
+            lang={lang}
+            orders={orders}
+            expenses={expenses}
+            inventory={inventory}
+            customers={customers}
+            onToast={pushToast}
+          />
+        )}
       </main>
 
-      {/* Bottom Navigation */}
+      {/* Bottom Nav on Mobile/Tablet -> Left Sidebar on Desktop >= 1024px */}
       <nav className="bottom-nav" aria-label="Primary navigation">
         <div className="bottom-nav-inner">
-          <button
-            type="button"
-            className={`nav-item ${activeTab === 'dashboard' ? 'active' : ''}`}
-            onClick={() => goToTab('dashboard')}
-          >
-            <span className="nav-icon-wrap">
-              <LayoutDashboard size={20} strokeWidth={activeTab === 'dashboard' ? 2.1 : 1.7} />
-            </span>
-            <span>Dashboard</span>
+          <button type="button" className={`nav-item ${activeTab === 'dashboard' ? 'active' : ''}`} onClick={() => goToTab('dashboard')}>
+            <span className="nav-icon-wrap"><LayoutDashboard size={20} /></span>
+            <span>{t(lang, 'nav_dashboard')}</span>
           </button>
-
-          <button
-            type="button"
-            className={`nav-item ${activeTab === 'inventory' ? 'active' : ''}`}
-            onClick={() => goToTab('inventory')}
-          >
+          <button type="button" className={`nav-item ${activeTab === 'inventory' ? 'active' : ''}`} onClick={() => goToTab('inventory')}>
             <span className="nav-icon-wrap">
-              <Package size={20} strokeWidth={activeTab === 'inventory' ? 2.1 : 1.7} />
-              {lowStockItems.length > 0 && <span className="nav-dot" aria-hidden="true" />}
+              <Package size={20} />
+              {lowStockItems.length > 0 && <span className="nav-dot" />}
             </span>
-            <span>Inventory</span>
+            <span>{t(lang, 'nav_inventory')}</span>
           </button>
-
-          <button
-            type="button"
-            className={`nav-item ${activeTab === 'orders' ? 'active' : ''}`}
-            onClick={() => goToTab('orders')}
-          >
-            <span className="nav-icon-wrap">
-              <ShoppingBag size={20} strokeWidth={activeTab === 'orders' ? 2.1 : 1.7} />
-            </span>
-            <span>Orders</span>
+          <button type="button" className={`nav-item ${activeTab === 'orders' ? 'active' : ''}`} onClick={() => goToTab('orders')}>
+            <span className="nav-icon-wrap"><ShoppingBag size={20} /></span>
+            <span>{t(lang, 'nav_orders')}</span>
           </button>
-
-          <button
-            type="button"
-            className={`nav-item ${activeTab === 'analytics' ? 'active' : ''}`}
-            onClick={() => goToTab('analytics')}
-          >
-            <span className="nav-icon-wrap">
-              <BarChart3 size={20} strokeWidth={activeTab === 'analytics' ? 2.1 : 1.7} />
-            </span>
-            <span>Analytics</span>
+          <button type="button" className={`nav-item ${activeTab === 'analytics' ? 'active' : ''}`} onClick={() => goToTab('analytics')}>
+            <span className="nav-icon-wrap"><BarChart3 size={20} /></span>
+            <span>{t(lang, 'nav_analytics')}</span>
           </button>
+        </div>
+        <div className="sidebar-foot">
+          <span style={{ color: 'var(--gold)', fontWeight: 600 }}>v2.0 · Offline-Ready</span>
+          <span>IndexedDB · BDT ৳</span>
         </div>
       </nav>
 
       {/* Modals */}
       {invModal.open && (
-        <InventoryItemModal
-          key={invModal.item?.id || 'new-inv'}
-          open={invModal.open}
-          item={invModal.item}
-          onClose={() => setInvModal({ open: false, item: null })}
-          onSave={handleSaveInventory}
-        />
+        <InventoryItemModal key={invModal.item?.id || 'new-inv'} open={invModal.open} item={invModal.item} suppliers={suppliers} onClose={() => setInvModal({ open: false, item: null })} onSave={handleSaveInventory} />
       )}
-
       {restockModal.open && (
-        <RestockModal
-          key={restockModal.item?.id || 'restock'}
-          open={restockModal.open}
-          item={restockModal.item}
-          onClose={() => setRestockModal({ open: false, item: null })}
-          onRestock={handleRestock}
-        />
+        <RestockModal key={restockModal.item?.id || 'restock'} open={restockModal.open} item={restockModal.item} suppliers={suppliers} onClose={() => setRestockModal({ open: false, item: null })} onRestock={handleRestock} />
       )}
-
+      {adjustModal.open && (
+        <StockAdjustModal key={adjustModal.item?.id || 'adjust'} open={adjustModal.open} item={adjustModal.item} onClose={() => setAdjustModal({ open: false, item: null })} onAdjust={handleAdjustInventory} />
+      )}
       {prodModal.open && (
         <ProductModal
           key={prodModal.product?.id || 'new-prod'}
           open={prodModal.open}
           product={prodModal.product}
           inventory={inventory}
+          products={products}
+          estimatedAdCostPerOrder={meta.estimatedAdCostPerOrder}
           onClose={() => setProdModal({ open: false, product: null })}
           onSave={handleSaveProduct}
         />
       )}
-
+      {bottleModal.open && (
+        <BottleBatchModal key={bottleModal.product?.id || 'bottle'} open={bottleModal.open} product={bottleModal.product} inventory={inventory} products={products} onClose={() => setBottleModal({ open: false, product: null })} onBottle={handleBottleProduct} />
+      )}
       {orderModal.open && (
         <OrderModal
-          key={orderModal.order?.id || orderModal.defaultProductId || 'new-order'}
+          key={orderModal.order?.id || orderModal.order?.phone || orderModal.defaultProductId || 'new-ord'}
           open={orderModal.open}
-          order={orderModal.order}
+          order={orderModal.order?.id ? orderModal.order : null}
+          prefillCustomer={!orderModal.order?.id && orderModal.order ? { name: orderModal.order.customerName, phone: orderModal.order.phone } : null}
           products={products}
           inventory={inventory}
+          orders={orders}
+          customers={customers}
           defaultProductId={orderModal.defaultProductId}
+          defaultDeliveryCharge={meta.defaultDeliveryCharge}
+          loyaltyOrdersRequired={meta.loyaltyOrdersRequired}
           onClose={() => setOrderModal({ open: false, order: null, defaultProductId: null })}
           onSave={handleSaveOrder}
         />
       )}
-
-      <AlertsModal
-        open={alertsOpen}
-        lowStockItems={lowStockItems}
-        onClose={() => setAlertsOpen(false)}
-        onRestockItem={(item) => setRestockModal({ open: true, item })}
-      />
-
+      {invoiceModal.open && (
+        <InvoiceModal open={invoiceModal.open} order={invoiceModal.order} onClose={() => setInvoiceModal({ open: false, order: null })} />
+      )}
+      <AlertsModal open={alertsOpen} lowStockItems={lowStockItems} onClose={() => setAlertsOpen(false)} onRestockItem={(item) => setRestockModal({ open: true, item })} />
       <SettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+        meta={meta}
+        onUpdateMeta={handleUpdateMeta}
         hasDemoData={hasDemoData}
         canInstallPWA={Boolean(installPrompt)}
         onInstallPWA={handleInstallPWA}
@@ -804,16 +938,15 @@ export default function App() {
         onTestNotification={handleTestNotification}
         onExportBackup={handleExportBackup}
         onImportBackupFile={handleImportBackupFile}
+        onExportCurrentPDF={handleExportCurrentPDF}
+        onExportOrdersCSV={() => exportOrdersCSV(orders)}
+        onExportInventoryCSV={() => exportInventoryCSV(inventory)}
+        onExportExpensesCSV={() => exportExpensesCSV(expenses)}
         onClearDemoData={handleClearDemoData}
         onRestoreDemoData={handleRestoreDemoData}
         onClearAllData={handleClearAllData}
-        stats={{
-          inventoryCount: inventory.length,
-          productCount: products.length,
-          orderCount: orders.length,
-        }}
+        stats={{ inventoryCount: inventory.length, productCount: products.length, orderCount: orders.length }}
       />
-
       <ConfirmModal
         open={confirmState.open}
         title={confirmState.title}

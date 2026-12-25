@@ -1,12 +1,37 @@
 import { createSeedData } from './seedData';
 
 const DB_NAME = 'al_naqwa_fragrances_db';
-const DB_VERSION = 1;
-const LS_FALLBACK_KEY = 'al_naqwa_fallback_state_v1';
-const STORES = ['inventory', 'products', 'orders', 'meta'];
+const DB_VERSION = 2; // Non-destructive v2 upgrade adding expenses, batches, suppliers, adjustments, customers
+const LS_FALLBACK_KEY = 'al_naqwa_fallback_state_v2';
+const LS_LEGACY_KEY = 'al_naqwa_fallback_state_v1';
+const STORES = [
+  'inventory',
+  'products',
+  'orders',
+  'expenses',
+  'batches',
+  'suppliers',
+  'adjustments',
+  'customers',
+  'meta',
+];
 
 let dbPromise = null;
 let usingFallback = false;
+
+export const DEFAULT_META = {
+  id: 'app_meta',
+  initializedAt: null,
+  demoSeeded: false,
+  notificationsEnabled: false,
+  lastBackupAt: null,
+  monthlyProfitGoal: 50000,
+  defaultDeliveryCharge: 100,
+  estimatedAdCostPerOrder: 120,
+  loyaltyOrdersRequired: 5,
+  lang: 'en',
+  pinHash: null,
+};
 
 function openDB() {
   if (dbPromise) return dbPromise;
@@ -35,14 +60,28 @@ function openDB() {
 }
 
 export function getStorageMode() {
-  return usingFallback ? 'localStorage (fallback)' : 'IndexedDB (on-device)';
+  return usingFallback ? 'localStorage (fallback)' : 'IndexedDB v2 (on-device)';
+}
+
+function normalizeState(raw) {
+  return {
+    inventory: Array.isArray(raw?.inventory) ? raw.inventory : [],
+    products: Array.isArray(raw?.products) ? raw.products : [],
+    orders: Array.isArray(raw?.orders) ? raw.orders : [],
+    expenses: Array.isArray(raw?.expenses) ? raw.expenses : [],
+    batches: Array.isArray(raw?.batches) ? raw.batches : [],
+    suppliers: Array.isArray(raw?.suppliers) ? raw.suppliers : [],
+    adjustments: Array.isArray(raw?.adjustments) ? raw.adjustments : [],
+    customers: Array.isArray(raw?.customers) ? raw.customers : [],
+    meta: { ...DEFAULT_META, ...(raw?.meta || {}), id: 'app_meta' },
+  };
 }
 
 function readLocalFallback() {
   try {
-    const raw = localStorage.getItem(LS_FALLBACK_KEY);
+    const raw = localStorage.getItem(LS_FALLBACK_KEY) || localStorage.getItem(LS_LEGACY_KEY);
     if (!raw) return null;
-    return JSON.parse(raw);
+    return normalizeState(JSON.parse(raw));
   } catch {
     return null;
   }
@@ -59,6 +98,10 @@ function writeLocalFallback(state) {
 async function idbGetAll(storeName) {
   const db = await openDB();
   return new Promise((resolve, reject) => {
+    if (!db.objectStoreNames.contains(storeName)) {
+      resolve([]);
+      return;
+    }
     const tx = db.transaction(storeName, 'readonly');
     const req = tx.objectStore(storeName).getAll();
     req.onsuccess = () => resolve(req.result || []);
@@ -66,12 +109,12 @@ async function idbGetAll(storeName) {
   });
 }
 
-async function idbPutAll(storeName, records, { clear = true } = {}) {
+async function idbPutAll(storeName, records) {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readwrite');
     const store = tx.objectStore(storeName);
-    if (clear) store.clear();
+    store.clear();
     for (const rec of records) {
       store.put(rec);
     }
@@ -82,30 +125,22 @@ async function idbPutAll(storeName, records, { clear = true } = {}) {
 
 export async function loadAppState() {
   try {
-    const [inventory, products, orders, metaList] = await Promise.all([
-      idbGetAll('inventory'),
-      idbGetAll('products'),
-      idbGetAll('orders'),
-      idbGetAll('meta'),
-    ]);
-    const meta = metaList.find((m) => m.id === 'app_meta');
-
+    const results = await Promise.all(STORES.map((s) => idbGetAll(s)));
+    const dataMap = {};
+    STORES.forEach((s, idx) => {
+      dataMap[s] = results[idx];
+    });
+    const meta = dataMap.meta.find((m) => m.id === 'app_meta');
     if (!meta) {
       const seed = createSeedData();
       await saveAppState(seed);
       return seed;
     }
-
-    return {
-      inventory,
-      products,
-      orders,
-      meta,
-    };
+    return normalizeState({ ...dataMap, meta });
   } catch {
     usingFallback = true;
     const cached = readLocalFallback();
-    if (cached && cached.meta) {
+    if (cached && cached.meta?.initializedAt) {
       return cached;
     }
     const seed = createSeedData();
@@ -115,13 +150,7 @@ export async function loadAppState() {
 }
 
 export async function saveAppState(state) {
-  const payload = {
-    inventory: state.inventory || [],
-    products: state.products || [],
-    orders: state.orders || [],
-    meta: state.meta || { id: 'app_meta', initializedAt: new Date().toISOString(), demoSeeded: false },
-  };
-  // Always mirror a lightweight copy in localStorage fallback for extra safety
+  const payload = normalizeState(state);
   writeLocalFallback(payload);
 
   if (usingFallback) return true;
@@ -130,6 +159,11 @@ export async function saveAppState(state) {
       idbPutAll('inventory', payload.inventory),
       idbPutAll('products', payload.products),
       idbPutAll('orders', payload.orders),
+      idbPutAll('expenses', payload.expenses),
+      idbPutAll('batches', payload.batches),
+      idbPutAll('suppliers', payload.suppliers),
+      idbPutAll('adjustments', payload.adjustments),
+      idbPutAll('customers', payload.customers),
       idbPutAll('meta', [payload.meta]),
     ]);
     return true;
@@ -140,23 +174,18 @@ export async function saveAppState(state) {
 }
 
 export function exportBackupJSON(state) {
+  const normalized = normalizeState(state);
   const backup = {
     app: 'Arcanum of Al Naqwa Fragrances',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
-    data: {
-      inventory: state.inventory || [],
-      products: state.products || [],
-      orders: state.orders || [],
-      meta: state.meta || { id: 'app_meta' },
-    },
+    data: normalized,
   };
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  const dateStamp = new Date().toISOString().slice(0, 10);
   a.href = url;
-  a.download = `al-naqwa-backup-${dateStamp}.json`;
+  a.download = `arcanum-backup-${new Date().toISOString().slice(0, 10)}.json`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -168,24 +197,19 @@ export function parseBackupJSON(rawText) {
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    throw new Error('Invalid JSON file. Please select a valid Al Naqwa backup.');
+    throw new Error('Invalid JSON file. Please select a valid Arcanum backup.');
   }
-
   const data = parsed?.data || parsed;
   if (!Array.isArray(data?.inventory) || !Array.isArray(data?.products) || !Array.isArray(data?.orders)) {
     throw new Error('Backup format is missing inventory, products, or orders lists.');
   }
-
-  return {
-    inventory: data.inventory,
-    products: data.products,
-    orders: data.orders,
+  return normalizeState({
+    ...data,
     meta: {
-      id: 'app_meta',
+      ...DEFAULT_META,
+      ...(data.meta || {}),
       initializedAt: data.meta?.initializedAt || new Date().toISOString(),
-      demoSeeded: Boolean(data.meta?.demoSeeded),
-      notificationsEnabled: Boolean(data.meta?.notificationsEnabled),
       lastBackupAt: new Date().toISOString(),
     },
-  };
+  });
 }

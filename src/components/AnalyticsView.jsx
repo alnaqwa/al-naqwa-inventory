@@ -12,14 +12,18 @@ import {
   LineController,
 } from 'chart.js';
 import { Chart } from 'react-chartjs-2';
-import { Crown, TrendingUp, Award } from 'lucide-react';
+import { Crown, TrendingUp, Award, FileDown, Megaphone } from 'lucide-react';
 import {
   formatBDT,
   formatMonthLabel,
   getCurrentMonthKey,
   getLastNMonthKeys,
   getMonthKey,
+  getOrderItems,
+  isOrderActive,
 } from '../utils/constants';
+import { t } from '../utils/i18n';
+import { generateMonthlyBalanceSheetPDF } from '../utils/pdfReport';
 
 ChartJS.register(
   CategoryScale,
@@ -33,96 +37,57 @@ ChartJS.register(
   Legend
 );
 
-export function AnalyticsView({ orders }) {
+export function AnalyticsView({ lang = 'en', orders, expenses, inventory, customers, onToast }) {
   const [rangeMonths, setRangeMonths] = useState(6);
-  const [leaderFilter, setLeaderFilter] = useState('all'); // 'all' or YYYY-MM
+  const [leaderFilter, setLeaderFilter] = useState('all');
+  const [pdfMonth, setPdfMonth] = useState(getCurrentMonthKey());
+  const [exporting, setExporting] = useState(false);
   const currentMonthKey = getCurrentMonthKey();
 
   const availableMonths = useMemo(() => {
     const set = new Set([currentMonthKey]);
     for (const o of orders) set.add(getMonthKey(o.orderDate));
+    for (const e of expenses) set.add(getMonthKey(e.date));
     return Array.from(set).sort().reverse();
-  }, [orders, currentMonthKey]);
+  }, [orders, expenses, currentMonthKey]);
 
   const monthlySeries = useMemo(() => {
     const keys = getLastNMonthKeys(rangeMonths, currentMonthKey);
     const map = new Map();
     for (const k of keys) {
-      map.set(k, { key: k, label: formatMonthLabel(k, { short: true }), orders: 0, revenue: 0, cost: 0, profit: 0 });
+      map.set(k, { key: k, label: formatMonthLabel(k, { short: true }), orders: 0, revenue: 0, cost: 0, expenses: 0, grossProfit: 0, netProfit: 0 });
     }
     for (const o of orders) {
+      if (!isOrderActive(o)) continue;
       const mk = getMonthKey(o.orderDate);
       if (!map.has(mk)) continue;
       const row = map.get(mk);
       row.orders += 1;
       row.revenue += Number(o.totalRevenue) || 0;
       row.cost += Number(o.totalCost) || 0;
-      row.profit += Number(o.netProfit) || 0;
+      row.grossProfit += Number(o.netProfit) || 0;
+    }
+    for (const e of expenses) {
+      const mk = getMonthKey(e.date);
+      if (!map.has(mk)) continue;
+      map.get(mk).expenses += Number(e.amount) || 0;
+    }
+    for (const row of map.values()) {
+      row.netProfit = row.grossProfit - row.expenses;
     }
     return Array.from(map.values());
-  }, [orders, rangeMonths, currentMonthKey]);
+  }, [orders, expenses, rangeMonths, currentMonthKey]);
 
-  const currentMonthSummary = useMemo(() => {
-    return orders
-      .filter((o) => getMonthKey(o.orderDate) === currentMonthKey)
-      .reduce(
-        (acc, o) => {
-          acc.orders += 1;
-          acc.revenue += Number(o.totalRevenue) || 0;
-          acc.cost += Number(o.totalCost) || 0;
-          acc.profit += Number(o.netProfit) || 0;
-          return acc;
-        },
-        { orders: 0, revenue: 0, cost: 0, profit: 0 }
-      );
-  }, [orders, currentMonthKey]);
+  const currentSummary = monthlySeries[monthlySeries.length - 1] || { orders: 0, revenue: 0, cost: 0, expenses: 0, netProfit: 0 };
 
   const chartData = useMemo(
     () => ({
       labels: monthlySeries.map((m) => m.label),
       datasets: [
-        {
-          type: 'bar',
-          label: 'Revenue (৳)',
-          data: monthlySeries.map((m) => m.revenue),
-          backgroundColor: 'rgba(201, 169, 98, 0.78)',
-          borderRadius: 6,
-          borderSkipped: false,
-          maxBarThickness: 28,
-          yAxisID: 'y',
-        },
-        {
-          type: 'bar',
-          label: 'Cost (৳)',
-          data: monthlySeries.map((m) => m.cost),
-          backgroundColor: 'rgba(130, 126, 118, 0.48)',
-          borderRadius: 6,
-          borderSkipped: false,
-          maxBarThickness: 28,
-          yAxisID: 'y',
-        },
-        {
-          type: 'bar',
-          label: 'Net Profit (৳)',
-          data: monthlySeries.map((m) => m.profit),
-          backgroundColor: 'rgba(82, 166, 120, 0.78)',
-          borderRadius: 6,
-          borderSkipped: false,
-          maxBarThickness: 28,
-          yAxisID: 'y',
-        },
-        {
-          type: 'line',
-          label: 'Orders',
-          data: monthlySeries.map((m) => m.orders),
-          borderColor: '#f5f2eb',
-          backgroundColor: '#f5f2eb',
-          borderWidth: 2,
-          pointRadius: 3.5,
-          pointHoverRadius: 5,
-          tension: 0.32,
-          yAxisID: 'yOrders',
-        },
+        { type: 'bar', label: 'Revenue (৳)', data: monthlySeries.map((m) => m.revenue), backgroundColor: 'rgba(201, 169, 98, 0.78)', borderRadius: 6, maxBarThickness: 26, yAxisID: 'y' },
+        { type: 'bar', label: 'COGS + Exp (৳)', data: monthlySeries.map((m) => m.cost + m.expenses), backgroundColor: 'rgba(130, 126, 118, 0.48)', borderRadius: 6, maxBarThickness: 26, yAxisID: 'y' },
+        { type: 'bar', label: 'True Net Profit (৳)', data: monthlySeries.map((m) => m.netProfit), backgroundColor: 'rgba(82, 166, 120, 0.8)', borderRadius: 6, maxBarThickness: 26, yAxisID: 'y' },
+        { type: 'line', label: 'Orders', data: monthlySeries.map((m) => m.orders), borderColor: '#f5f2eb', backgroundColor: '#f5f2eb', borderWidth: 2, pointRadius: 3.5, tension: 0.32, yAxisID: 'yOrders' },
       ],
     }),
     [monthlySeries]
@@ -136,14 +101,7 @@ export function AnalyticsView({ orders }) {
       plugins: {
         legend: {
           position: 'bottom',
-          labels: {
-            color: '#a19c92',
-            boxWidth: 10,
-            boxHeight: 10,
-            usePointStyle: true,
-            padding: 14,
-            font: { size: 11.5, family: "'Plus Jakarta Sans', sans-serif" },
-          },
+          labels: { color: '#a19c92', boxWidth: 10, boxHeight: 10, usePointStyle: true, padding: 14, font: { size: 11.5 } },
         },
         tooltip: {
           backgroundColor: '#1a1a21',
@@ -155,70 +113,70 @@ export function AnalyticsView({ orders }) {
           cornerRadius: 10,
           callbacks: {
             label(ctx) {
-              if (ctx.dataset.yAxisID === 'yOrders') {
-                return ` ${ctx.dataset.label}: ${ctx.parsed.y}`;
-              }
+              if (ctx.dataset.yAxisID === 'yOrders') return ` ${ctx.dataset.label}: ${ctx.parsed.y}`;
               return ` ${ctx.dataset.label.replace(' (৳)', '')}: ${formatBDT(ctx.parsed.y)}`;
             },
           },
         },
       },
       scales: {
-        x: {
-          grid: { display: false },
-          ticks: {
-            color: '#9e9a90',
-            font: { size: 11.5, family: "'Plus Jakarta Sans', sans-serif" },
-          },
-          border: { color: 'rgba(255,255,255,0.08)' },
-        },
-        y: {
-          beginAtZero: true,
-          grid: { color: 'rgba(255, 255, 255, 0.055)' },
-          ticks: {
-            color: '#8f8b82',
-            font: { size: 11 },
-            callback(val) {
-              if (val >= 1000) return `৳${(val / 1000).toFixed(val % 1000 === 0 ? 0 : 1)}k`;
-              return `৳${val}`;
-            },
-          },
-          border: { display: false },
-        },
-        yOrders: {
-          position: 'right',
-          beginAtZero: true,
-          grid: { drawOnChartArea: false },
-          ticks: {
-            color: '#b8b4aa',
-            precision: 0,
-            font: { size: 11 },
-          },
-          border: { display: false },
-        },
+        x: { grid: { display: false }, ticks: { color: '#9e9a90', font: { size: 11.5 } }, border: { color: 'rgba(255,255,255,0.08)' } },
+        y: { beginAtZero: true, grid: { color: 'rgba(255,255,255,0.055)' }, ticks: { color: '#8f8b82', font: { size: 11 }, callback: (v) => (v >= 1000 ? `৳${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : `৳${v}`) }, border: { display: false } },
+        yOrders: { position: 'right', beginAtZero: true, grid: { drawOnChartArea: false }, ticks: { color: '#b8b4aa', precision: 0, font: { size: 11 } }, border: { display: false } },
       },
     }),
     []
   );
 
-  // Leaderboard
   const leaderboard = useMemo(() => {
-    const filtered =
-      leaderFilter === 'all'
-        ? orders
-        : orders.filter((o) => getMonthKey(o.orderDate) === leaderFilter);
+    const filtered = orders.filter((o) => isOrderActive(o) && (leaderFilter === 'all' || getMonthKey(o.orderDate) === leaderFilter));
     const map = new Map();
     for (const o of filtered) {
-      const name = o.productName || 'Unknown';
-      const entry = map.get(name) || { name, units: 0, orders: 0, revenue: 0, profit: 0 };
-      entry.units += Number(o.quantity) || 0;
-      entry.orders += 1;
-      entry.revenue += Number(o.totalRevenue) || 0;
-      entry.profit += Number(o.netProfit) || 0;
-      map.set(name, entry);
+      for (const it of getOrderItems(o)) {
+        const name = it.productName || 'Product';
+        const cur = map.get(name) || { name, units: 0, revenue: 0, profit: 0 };
+        const q = Number(it.quantity) || 0;
+        cur.units += q;
+        cur.revenue += (Number(it.unitPrice) || 0) * q;
+        cur.profit += ((Number(it.unitPrice) || 0) - (Number(it.unitCost) || 0)) * q;
+        map.set(name, cur);
+      }
     }
     return Array.from(map.values()).sort((a, b) => b.units - a.units || b.profit - a.profit);
   }, [orders, leaderFilter]);
+
+  const channelBreakdown = useMemo(() => {
+    const map = new Map();
+    for (const o of orders) {
+      if (!isOrderActive(o)) continue;
+      if (leaderFilter !== 'all' && getMonthKey(o.orderDate) !== leaderFilter) continue;
+      const ch = o.channel || 'Direct';
+      const cur = map.get(ch) || { channel: ch, orders: 0, revenue: 0, profit: 0 };
+      cur.orders += 1;
+      cur.revenue += Number(o.totalRevenue) || 0;
+      cur.profit += Number(o.netProfit) || 0;
+      map.set(ch, cur);
+    }
+    return Array.from(map.values()).sort((a, b) => b.profit - a.profit);
+  }, [orders, leaderFilter]);
+
+  const handleDownloadPDF = async () => {
+    setExporting(true);
+    try {
+      const filename = await generateMonthlyBalanceSheetPDF({
+        monthKey: pdfMonth,
+        orders,
+        expenses,
+        inventory,
+        customers,
+      });
+      onToast?.(`Downloaded ${filename}`, 'success');
+    } catch (err) {
+      onToast?.(err.message || 'Could not generate PDF', 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const topProduct = leaderboard[0] || null;
   const maxUnits = topProduct ? Math.max(1, topProduct.units) : 1;
@@ -227,76 +185,58 @@ export function AnalyticsView({ orders }) {
     <section className="page-section">
       <div className="page-head">
         <div>
-          <h1 className="page-title">Analytics</h1>
-          <p className="page-subtitle">Monthly revenue, cost, net profit & product performance</p>
+          <h1 className="page-title">{t(lang, 'analytics')}</h1>
+          <p className="page-subtitle">Revenue, expenses, true net profit & monthly PDF balance sheets</p>
+        </div>
+        <div className="head-actions">
+          <select className="select-control" style={{ minHeight: 36, fontSize: 12 }} value={pdfMonth} onChange={(e) => setPdfMonth(e.target.value)} aria-label="PDF month">
+            {availableMonths.map((mk) => <option key={mk} value={mk}>{formatMonthLabel(mk)}</option>)}
+          </select>
+          <button type="button" className="btn btn-primary btn-sm" onClick={handleDownloadPDF} disabled={exporting}>
+            <FileDown size={15} /> {exporting ? 'Generating...' : 'Balance Sheet PDF'}
+          </button>
         </div>
       </div>
 
-      {/* Current Month Summary */}
       <div className="kpi-grid">
         <div className="kpi-card">
           <div className="kpi-label">This Month Orders</div>
-          <div className="kpi-value num">{currentMonthSummary.orders}</div>
+          <div className="kpi-value num">{currentSummary.orders}</div>
           <div className="kpi-foot">{formatMonthLabel(currentMonthKey, { short: true })}</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">Monthly Revenue</div>
-          <div className="kpi-value gold num">{formatBDT(currentMonthSummary.revenue)}</div>
-          <div className="kpi-foot">Total sales</div>
+          <div className="kpi-value gold num">{formatBDT(currentSummary.revenue)}</div>
+          <div className="kpi-foot">Active orders</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">Monthly Cost</div>
-          <div className="kpi-value num">{formatBDT(currentMonthSummary.cost)}</div>
-          <div className="kpi-foot">Oils & packaging</div>
+          <div className="kpi-label">COGS + Expenses</div>
+          <div className="kpi-value num">{formatBDT(currentSummary.cost + currentSummary.expenses)}</div>
+          <div className="kpi-foot num">Exp: {formatBDT(currentSummary.expenses)}</div>
         </div>
         <div className="kpi-card highlight">
-          <div className="kpi-label">Monthly Net Profit</div>
-          <div className={`kpi-value num ${currentMonthSummary.profit >= 0 ? 'profit' : 'loss'}`}>
-            {formatBDT(currentMonthSummary.profit)}
-          </div>
+          <div className="kpi-label">True Net Profit</div>
+          <div className={`kpi-value num ${currentSummary.netProfit >= 0 ? 'profit' : 'loss'}`}>{formatBDT(currentSummary.netProfit)}</div>
           <div className="kpi-foot num">
-            {currentMonthSummary.revenue > 0
-              ? `${Math.round((currentMonthSummary.profit / currentMonthSummary.revenue) * 100)}% margin`
-              : '0% margin'}
+            {currentSummary.revenue > 0 ? `${Math.round((currentSummary.netProfit / currentSummary.revenue) * 100)}% margin` : '0% margin'}
           </div>
         </div>
       </div>
 
-      {/* Over-the-Months Interactive Chart */}
       <div className="surface-card">
         <div className="card-header">
-          <div className="card-title">
-            <TrendingUp size={16} style={{ color: 'var(--gold)' }} />
-            Over-the-Months Trend
-          </div>
+          <div className="card-title"><TrendingUp size={16} style={{ color: 'var(--gold)' }} /> Over-the-Months Trend</div>
           <div className="segmented" style={{ marginBottom: 0 }}>
-            <button
-              type="button"
-              className={`segmented-btn ${rangeMonths === 6 ? 'active' : ''}`}
-              style={{ minHeight: 30, padding: '0 12px', fontSize: 11.5 }}
-              onClick={() => setRangeMonths(6)}
-            >
-              6M
-            </button>
-            <button
-              type="button"
-              className={`segmented-btn ${rangeMonths === 12 ? 'active' : ''}`}
-              style={{ minHeight: 30, padding: '0 12px', fontSize: 11.5 }}
-              onClick={() => setRangeMonths(12)}
-            >
-              12M
-            </button>
+            <button type="button" className={`segmented-btn ${rangeMonths === 6 ? 'active' : ''}`} style={{ minHeight: 30, padding: '0 12px', fontSize: 11.5 }} onClick={() => setRangeMonths(6)}>6M</button>
+            <button type="button" className={`segmented-btn ${rangeMonths === 12 ? 'active' : ''}`} style={{ minHeight: 30, padding: '0 12px', fontSize: 11.5 }} onClick={() => setRangeMonths(12)}>12M</button>
           </div>
         </div>
-        <div className="chart-wrap">
-          <Chart type="bar" data={chartData} options={chartOptions} />
-        </div>
+        <div className="chart-wrap"><Chart type="bar" data={chartData} options={chartOptions} /></div>
       </div>
 
-      {/* Month-by-Month Breakdown Table */}
       <div className="surface-card">
         <div className="card-header">
-          <h2 className="card-title">Month-by-Month Breakdown</h2>
+          <h2 className="card-title">Month-by-Month Balance Table</h2>
           <span className="card-meta">Last {rangeMonths} months</span>
         </div>
         <div className="table-scroll">
@@ -306,48 +246,30 @@ export function AnalyticsView({ orders }) {
                 <th>Month</th>
                 <th className="right">Orders</th>
                 <th className="right">Revenue</th>
-                <th className="right">Cost</th>
-                <th className="right">Net Profit</th>
+                <th className="right">COGS</th>
+                <th className="right">Expenses</th>
+                <th className="right">True Net</th>
                 <th className="right">Margin</th>
               </tr>
             </thead>
             <tbody>
               {[...monthlySeries].reverse().map((row) => {
-                const margin =
-                  row.revenue > 0 ? Math.round((row.profit / row.revenue) * 100) : 0;
+                const margin = row.revenue > 0 ? Math.round((row.netProfit / row.revenue) * 100) : 0;
                 const isCurrent = row.key === currentMonthKey;
                 return (
                   <tr key={row.key} className={isCurrent ? 'current-row' : ''}>
                     <td style={{ fontWeight: isCurrent ? 700 : 500 }}>
                       {formatMonthLabel(row.key)}
-                      {isCurrent && (
-                        <span className="badge badge-gold" style={{ marginLeft: 7, fontSize: 9.5 }}>
-                          Now
-                        </span>
-                      )}
+                      {isCurrent && <span className="badge badge-gold" style={{ marginLeft: 6, fontSize: 9.5 }}>Now</span>}
                     </td>
                     <td className="right num">{row.orders}</td>
                     <td className="right num">{formatBDT(row.revenue)}</td>
-                    <td className="right num" style={{ color: 'var(--text-secondary)' }}>
-                      {formatBDT(row.cost)}
+                    <td className="right num" style={{ color: 'var(--text-secondary)' }}>{formatBDT(row.cost)}</td>
+                    <td className="right num" style={{ color: '#f0b865' }}>{formatBDT(row.expenses)}</td>
+                    <td className="right num" style={{ fontWeight: 600, color: row.netProfit > 0 ? '#79cc9d' : row.netProfit < 0 ? '#f08989' : 'var(--text-muted)' }}>
+                      {formatBDT(row.netProfit)}
                     </td>
-                    <td
-                      className="right num"
-                      style={{
-                        fontWeight: 600,
-                        color:
-                          row.profit > 0
-                            ? '#79cc9d'
-                            : row.profit < 0
-                            ? '#f08989'
-                            : 'var(--text-muted)',
-                      }}
-                    >
-                      {formatBDT(row.profit)}
-                    </td>
-                    <td className="right num" style={{ color: 'var(--text-secondary)' }}>
-                      {row.revenue > 0 ? `${margin}%` : '—'}
-                    </td>
+                    <td className="right num" style={{ color: 'var(--text-secondary)' }}>{row.revenue > 0 ? `${margin}%` : '—'}</td>
                   </tr>
                 );
               })}
@@ -356,81 +278,68 @@ export function AnalyticsView({ orders }) {
         </div>
       </div>
 
-      {/* Best-Selling Product & Leaderboard */}
-      <div className="surface-card">
-        <div className="card-header">
-          <h2 className="card-title">
-            <Award size={16} style={{ color: 'var(--gold)' }} />
-            Best-Selling Leaderboard
-          </h2>
-          <select
-            className="select-control"
-            style={{ minHeight: 34, fontSize: 12 }}
-            value={leaderFilter}
-            onChange={(e) => setLeaderFilter(e.target.value)}
-            aria-label="Filter leaderboard period"
-          >
-            <option value="all">All Time</option>
-            {availableMonths.map((mk) => (
-              <option key={mk} value={mk}>
-                {formatMonthLabel(mk)}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {topProduct ? (
-          <>
-            <div className="bestseller-spotlight">
-              <div className="bestseller-crown">
-                <Crown size={22} />
-              </div>
-              <div className="bestseller-main">
-                <div className="bestseller-eyebrow">
-                  #1 Best Seller · {leaderFilter === 'all' ? 'All Time' : formatMonthLabel(leaderFilter)}
+      <div className="dash-grid" style={{ marginTop: 14 }}>
+        <div className="surface-card" style={{ marginTop: 0 }}>
+          <div className="card-header">
+            <h2 className="card-title"><Award size={16} style={{ color: 'var(--gold)' }} /> Best-Selling Leaderboard</h2>
+            <select className="select-control" style={{ minHeight: 32, fontSize: 12 }} value={leaderFilter} onChange={(e) => setLeaderFilter(e.target.value)}>
+              <option value="all">All Time</option>
+              {availableMonths.map((mk) => <option key={mk} value={mk}>{formatMonthLabel(mk)}</option>)}
+            </select>
+          </div>
+          {topProduct ? (
+            <>
+              <div className="bestseller-spotlight">
+                <div className="bestseller-crown"><Crown size={20} /></div>
+                <div className="bestseller-main">
+                  <div className="bestseller-eyebrow">#1 Best Seller</div>
+                  <div className="bestseller-name" style={{ fontSize: 21 }}>{topProduct.name}</div>
                 </div>
-                <div className="bestseller-name">{topProduct.name}</div>
-              </div>
-              <div className="bestseller-stats">
-                <div>
-                  <div className="bestseller-stat-val gold num">{topProduct.units} pcs</div>
-                  <div className="bestseller-stat-lbl">Units sold</div>
-                </div>
-                <div>
-                  <div className="bestseller-stat-val num" style={{ color: '#79cc9d' }}>
-                    {formatBDT(topProduct.profit)}
-                  </div>
-                  <div className="bestseller-stat-lbl">Total profit</div>
+                <div className="bestseller-stats">
+                  <div><div className="bestseller-stat-val gold num">{topProduct.units} pcs</div><div className="bestseller-stat-lbl">Sold</div></div>
+                  <div><div className="bestseller-stat-val num" style={{ color: '#79cc9d' }}>{formatBDT(topProduct.profit)}</div><div className="bestseller-stat-lbl">Profit</div></div>
                 </div>
               </div>
-            </div>
-
-            <div className="rank-list">
-              {leaderboard.map((item, idx) => (
-                <div className="rank-row" key={item.name}>
-                  <span className={`rank-num num ${idx === 0 ? 'first' : ''}`}>{idx + 1}</span>
-                  <div className="rank-body">
-                    <div className="rank-name">{item.name}</div>
-                    <div className="rank-bar-track">
-                      <div
-                        className="rank-bar-fill"
-                        style={{ width: `${Math.round((item.units / maxUnits) * 100)}%` }}
-                      />
+              <div className="rank-list">
+                {leaderboard.map((item, idx) => (
+                  <div className="rank-row" key={item.name}>
+                    <span className={`rank-num num ${idx === 0 ? 'first' : ''}`}>{idx + 1}</span>
+                    <div className="rank-body">
+                      <div className="rank-name">{item.name}</div>
+                      <div className="rank-bar-track"><div className="rank-bar-fill" style={{ width: `${Math.round((item.units / maxUnits) * 100)}%` }} /></div>
+                    </div>
+                    <div className="rank-metrics">
+                      <div className="rank-profit num">{formatBDT(item.profit)}</div>
+                      <div className="rank-units num">{item.units} pcs</div>
                     </div>
                   </div>
-                  <div className="rank-metrics">
-                    <div className="rank-profit num">{formatBDT(item.profit)}</div>
-                    <div className="rank-units num">{item.units} units</div>
+                ))}
+              </div>
+            </>
+          ) : <p className="card-meta">No product sales in selected period.</p>}
+        </div>
+
+        <div className="surface-card" style={{ marginTop: 0 }}>
+          <div className="card-header">
+            <h2 className="card-title"><Megaphone size={16} style={{ color: 'var(--gold)' }} /> Sales Channel Profit</h2>
+            <span className="card-meta">{leaderFilter === 'all' ? 'All Time' : formatMonthLabel(leaderFilter)}</span>
+          </div>
+          {channelBreakdown.length === 0 ? (
+            <p className="card-meta">No channel data yet.</p>
+          ) : (
+            <div className="shortage-list">
+              {channelBreakdown.map((ch) => (
+                <div className="shortage-row" key={ch.channel}>
+                  <div className="shortage-info">
+                    <div className="shortage-name"><span>{ch.channel}</span> <span className="badge badge-neutral num">{ch.orders} orders</span></div>
+                    <div className="shortage-detail num">Revenue: {formatBDT(ch.revenue)}</div>
                   </div>
+                  <strong className="num" style={{ color: ch.profit >= 0 ? '#79cc9d' : '#f08989' }}>{formatBDT(ch.profit)}</strong>
                 </div>
               ))}
             </div>
-          </>
-        ) : (
-          <p className="card-meta" style={{ padding: '12px 0' }}>
-            No product sales in the selected period.
-          </p>
-        )}
+          )}
+        </div>
       </div>
     </section>
   );

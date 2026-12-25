@@ -9,38 +9,60 @@ import {
   AlertTriangle,
   Package,
   Layers,
+  FlaskConical,
+  Users,
+  SlidersHorizontal,
+  Download,
+  PackageCheck,
+  Gift,
 } from 'lucide-react';
 import {
   CATEGORIES,
+  estimateDaysLeftMap,
+  expandProductBom,
   formatBDT,
   formatQty,
   getEffectiveUnitCost,
   isItemLowStock,
   isItemOutOfStock,
 } from '../utils/constants';
+import { t } from '../utils/i18n';
+import { exportInventoryCSV } from '../utils/csv';
+import { LabView } from './LabView';
+import { SuppliersView } from './SuppliersView';
 
 export function InventoryView({
+  lang = 'en',
   inventory,
   products,
+  orders,
+  batches,
+  adjustments,
+  suppliers,
   subTab,
   onSubTabChange,
   onAddInventory,
   onEditInventory,
   onRestockInventory,
+  onAdjustInventory,
   onDeleteInventory,
   onAddProduct,
   onEditProduct,
   onDeleteProduct,
+  onBottleProduct,
   onQuickOrderProduct,
+  onCreateBatch,
+  onUpdateBatchStatus,
+  onDeleteBatch,
+  onSaveSupplier,
+  onDeleteSupplier,
 }) {
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
 
-  const inventoryMap = useMemo(() => {
-    const map = new Map();
-    for (const item of inventory) map.set(item.id, item);
-    return map;
-  }, [inventory]);
+  const inventoryMap = useMemo(() => new Map(inventory.map((i) => [i.id, i])), [inventory]);
+  const productsMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  const daysLeftMap = useMemo(() => estimateDaysLeftMap(inventory, orders), [inventory, orders]);
 
   const categoryCounts = useMemo(() => {
     const counts = { All: inventory.length, 'Low Stock': 0 };
@@ -57,15 +79,9 @@ export function InventoryView({
     return inventory
       .filter((item) => {
         if (selectedCategory === 'Low Stock' && !isItemLowStock(item)) return false;
-        if (
-          selectedCategory !== 'All' &&
-          selectedCategory !== 'Low Stock' &&
-          item.category !== selectedCategory
-        ) {
-          return false;
-        }
+        if (selectedCategory !== 'All' && selectedCategory !== 'Low Stock' && item.category !== selectedCategory) return false;
         if (q) {
-          const hay = `${item.name} ${item.category} ${item.grade || ''} ${item.notes || ''}`.toLowerCase();
+          const hay = `${item.name} ${item.category} ${item.grade || ''} ${item.family || ''} ${item.notes || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -81,15 +97,14 @@ export function InventoryView({
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return products;
-    return products.filter((p) => p.name.toLowerCase().includes(q));
+    return products.filter((p) => {
+      const hay = `${p.name} ${p.family || ''} ${p.topNotes || ''} ${p.middleNotes || ''} ${p.baseNotes || ''} ${p.gender || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
   }, [products, search]);
 
   const totalInventoryValue = useMemo(
-    () =>
-      inventory.reduce(
-        (sum, item) => sum + (Number(item.stock) || 0) * (Number(item.costPerUnit) || 0),
-        0
-      ),
+    () => inventory.reduce((s, item) => s + (Number(item.stock) || 0) * (Number(item.costPerUnit) || 0), 0),
     [inventory]
   );
 
@@ -99,96 +114,88 @@ export function InventoryView({
     <section className="page-section">
       <div className="page-head">
         <div>
-          <h1 className="page-title">Inventory</h1>
+          <h1 className="page-title">{t(lang, 'inventory')}</h1>
           <p className="page-subtitle">
             {subTab === 'stock'
               ? `${inventory.length} items · Stock value `
-              : `${products.length} sellable products with linked BOM`}
+              : subTab === 'products'
+              ? `${products.length} products & gift bundles`
+              : subTab === 'lab'
+              ? 'Batch dilution calculator, maceration & adjustments'
+              : 'Suppliers & contact book'}
             {subTab === 'stock' && <strong className="num" style={{ color: 'var(--gold-bright)' }}>{formatBDT(totalInventoryValue)}</strong>}
           </p>
         </div>
         <div className="head-actions">
-          {subTab === 'stock' ? (
-            <button type="button" className="btn btn-primary btn-sm" onClick={onAddInventory}>
-              <Plus size={16} /> Add Item
-            </button>
-          ) : (
+          {subTab === 'stock' && (
+            <>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => exportInventoryCSV(inventory)}>
+                <Download size={15} /> CSV
+              </button>
+              <button type="button" className="btn btn-primary btn-sm" onClick={onAddInventory}>
+                <Plus size={16} /> {t(lang, 'add_item')}
+              </button>
+            </>
+          )}
+          {subTab === 'products' && (
             <button type="button" className="btn btn-primary btn-sm" onClick={onAddProduct}>
-              <Plus size={16} /> Add Product
+              <Plus size={16} /> {t(lang, 'add_product')}
             </button>
           )}
         </div>
       </div>
 
-      <div className="segmented" role="tablist" aria-label="Inventory sections">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'stock'}
-          className={`segmented-btn ${subTab === 'stock' ? 'active' : ''}`}
-          onClick={() => onSubTabChange('stock')}
-        >
-          <Package size={15} />
-          Raw Stock ({inventory.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'products'}
-          className={`segmented-btn ${subTab === 'products' ? 'active' : ''}`}
-          onClick={() => onSubTabChange('products')}
-        >
-          <Layers size={15} />
-          Products & BOM ({products.length})
-        </button>
-      </div>
-
-      <div className="toolbar">
-        <div className="search-wrap">
-          <Search size={16} className="search-icon" />
-          <input
-            type="search"
-            className="search-input"
-            placeholder={
-              subTab === 'stock'
-                ? 'Search oils, bottles, boxes, grade...'
-                : 'Search sellable products...'
-            }
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            aria-label="Search inventory"
-          />
-          {search && (
-            <button
-              type="button"
-              className="search-clear"
-              onClick={() => setSearch('')}
-              aria-label="Clear search"
-            >
-              <X size={14} />
-            </button>
-          )}
+      <div className="segmented-scroll">
+        <div className="segmented" role="tablist">
+          <button type="button" className={`segmented-btn ${subTab === 'stock' ? 'active' : ''}`} onClick={() => onSubTabChange('stock')}>
+            <Package size={14} /> {t(lang, 'raw_stock')} ({inventory.length})
+          </button>
+          <button type="button" className={`segmented-btn ${subTab === 'products' ? 'active' : ''}`} onClick={() => onSubTabChange('products')}>
+            <Layers size={14} /> {t(lang, 'products_bom')} ({products.length})
+          </button>
+          <button type="button" className={`segmented-btn ${subTab === 'lab' ? 'active' : ''}`} onClick={() => onSubTabChange('lab')}>
+            <FlaskConical size={14} /> {t(lang, 'lab')} ({batches.length})
+          </button>
+          <button type="button" className={`segmented-btn ${subTab === 'suppliers' ? 'active' : ''}`} onClick={() => onSubTabChange('suppliers')}>
+            <Users size={14} /> {t(lang, 'suppliers')} ({suppliers.length})
+          </button>
         </div>
       </div>
 
-      {subTab === 'stock' ? (
+      {(subTab === 'stock' || subTab === 'products') && (
+        <div className="toolbar">
+          <div className="search-wrap">
+            <Search size={16} className="search-icon" />
+            <input
+              type="search"
+              className="search-input"
+              placeholder={
+                subTab === 'stock'
+                  ? 'Search oils, bottles, boxes, grade, scent family...'
+                  : 'Search products or notes (oud, smoky, saffron)...'
+              }
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {search && (
+              <button type="button" className="search-clear" onClick={() => setSearch('')} aria-label="Clear">
+                <X size={14} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {subTab === 'stock' && (
         <>
-          <div className="chip-strip" role="tablist" aria-label="Category filter">
+          <div className="chip-strip">
             {filterOptions.map((cat) => {
               const count = categoryCounts[cat] || 0;
-              if (cat !== 'All' && cat !== 'Low Stock' && count === 0 && selectedCategory !== cat) {
-                return null;
-              }
+              if (cat !== 'All' && cat !== 'Low Stock' && count === 0 && selectedCategory !== cat) return null;
               return (
-                <button
-                  key={cat}
-                  type="button"
-                  className={`chip ${selectedCategory === cat ? 'active' : ''}`}
-                  onClick={() => setSelectedCategory(cat)}
-                >
+                <button key={cat} type="button" className={`chip ${selectedCategory === cat ? 'active' : ''}`} onClick={() => setSelectedCategory(cat)}>
                   {cat === 'Low Stock' && <AlertTriangle size={12} />}
-                  {cat}
-                  <span className="chip-count num">{count}</span>
+                  {cat} <span className="chip-count num">{count}</span>
                 </button>
               );
             })}
@@ -196,20 +203,9 @@ export function InventoryView({
 
           {filteredInventory.length === 0 ? (
             <div className="empty-state">
-              <div className="empty-icon">
-                <Package size={22} />
-              </div>
+              <div className="empty-icon"><Package size={22} /></div>
               <div className="empty-title">No inventory items found</div>
-              <div className="empty-desc">
-                {inventory.length === 0
-                  ? 'Add your oils, bottles, boxes, and packets to start tracking stock.'
-                  : 'Try clearing your search or choosing another category.'}
-              </div>
-              {inventory.length === 0 && (
-                <button type="button" className="btn btn-primary btn-sm" onClick={onAddInventory}>
-                  <Plus size={15} /> Add First Item
-                </button>
-              )}
+              <div className="empty-desc">Add oils, bottles, boxes, and packets to start tracking stock and alerts.</div>
             </div>
           ) : (
             <div className="item-grid">
@@ -220,12 +216,10 @@ export function InventoryView({
                 const threshNum = Math.max(1, Number(item.threshold) || 1);
                 const pct = Math.max(0, Math.min(100, Math.round((stockNum / (threshNum * 2.5)) * 100)));
                 const itemValue = stockNum * (Number(item.costPerUnit) || 0);
+                const daysLeft = daysLeftMap.get(item.id);
 
                 return (
-                  <article
-                    key={item.id}
-                    className={`item-card ${isOut ? 'is-out' : isLow ? 'is-low' : ''}`}
-                  >
+                  <article key={item.id} className={`item-card ${isOut ? 'is-out' : isLow ? 'is-low' : ''}`}>
                     <div className="item-card-top">
                       <div style={{ minWidth: 0 }}>
                         <h3 className="item-name">{item.name}</h3>
@@ -235,77 +229,45 @@ export function InventoryView({
                           {isOut ? (
                             <span className="badge badge-critical">Out of Stock</span>
                           ) : isLow ? (
-                            <span className="badge badge-low">
-                              <AlertTriangle size={11} /> Low Stock
-                            </span>
+                            <span className="badge badge-low"><AlertTriangle size={11} /> Low</span>
                           ) : (
                             <span className="badge badge-ok">Healthy</span>
+                          )}
+                          {daysLeft !== null && (
+                            <span className={`badge num ${daysLeft <= 10 ? 'badge-low' : 'badge-neutral'}`}>
+                              ~{daysLeft}d left
+                            </span>
                           )}
                         </div>
                       </div>
                       <div className="stock-display">
                         <div className={`stock-qty num ${isOut ? 'out' : isLow ? 'low' : ''}`}>
-                          {formatQty(stockNum)}
-                          <span className="stock-unit">{item.unit}</span>
+                          {formatQty(stockNum)}<span className="stock-unit">{item.unit}</span>
                         </div>
-                        <div className="stock-thresh num">
-                          Alert &le; {formatQty(item.threshold, item.unit)}
-                        </div>
+                        <div className="stock-thresh num">Alert &le; {formatQty(item.threshold, item.unit)}</div>
                       </div>
                     </div>
 
-                    <div className="stock-meter" aria-hidden="true">
-                      <div
-                        className={`stock-meter-fill ${isOut ? 'out' : isLow ? 'low' : ''}`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
+                    <div className="stock-meter"><div className={`stock-meter-fill ${isOut ? 'out' : isLow ? 'low' : ''}`} style={{ width: `${pct}%` }} /></div>
 
                     <div className="item-meta-row">
-                      <span>
-                        Cost:{' '}
-                        <strong className="num">
-                          {formatBDT(item.costPerUnit, {
-                            decimals: Number.isInteger(Number(item.costPerUnit)) ? 0 : 2,
-                          })}
-                        </strong>{' '}
-                        / {item.unit}
-                      </span>
-                      <span>
-                        Value: <strong className="num">{formatBDT(itemValue)}</strong>
-                      </span>
+                      <span>Cost: <strong className="num">{formatBDT(item.costPerUnit, { decimals: Number.isInteger(Number(item.costPerUnit)) ? 0 : 2 })}</strong> / {item.unit}</span>
+                      <span>Value: <strong className="num">{formatBDT(itemValue)}</strong></span>
                     </div>
 
-                    {item.notes && (
-                      <p style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{item.notes}</p>
-                    )}
-
                     <div className="item-actions">
-                      <button
-                        type="button"
-                        className="btn btn-gold-outline btn-xs"
-                        onClick={() => onRestockInventory(item)}
-                      >
-                        <PackagePlus size={13} /> Restock
+                      <button type="button" className="btn btn-gold-outline btn-xs" onClick={() => onRestockInventory(item)}>
+                        <PackagePlus size={13} /> {t(lang, 'restock')}
+                      </button>
+                      <button type="button" className="btn btn-secondary btn-xs" onClick={() => onAdjustInventory(item)}>
+                        <SlidersHorizontal size={12} /> {t(lang, 'adjust')}
                       </button>
                       <span className="spacer" />
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        style={{ width: 32, height: 32 }}
-                        onClick={() => onEditInventory(item)}
-                        aria-label={`Edit ${item.name}`}
-                      >
-                        <Pencil size={14} />
+                      <button type="button" className="icon-btn" style={{ width: 30, height: 30 }} onClick={() => onEditInventory(item)} aria-label="Edit item">
+                        <Pencil size={13} />
                       </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        style={{ width: 32, height: 32, color: '#ef8a8a' }}
-                        onClick={() => onDeleteInventory(item)}
-                        aria-label={`Delete ${item.name}`}
-                      >
-                        <Trash2 size={14} />
+                      <button type="button" className="icon-btn" style={{ width: 30, height: 30, color: '#ef8a8a' }} onClick={() => onDeleteInventory(item)} aria-label="Delete item">
+                        <Trash2 size={13} />
                       </button>
                     </div>
                   </article>
@@ -314,134 +276,143 @@ export function InventoryView({
             </div>
           )}
         </>
-      ) : filteredProducts.length === 0 ? (
-        <div className="empty-state">
-          <div className="empty-icon">
-            <Layers size={22} />
-          </div>
-          <div className="empty-title">No products in catalog</div>
-          <div className="empty-desc">
-            Create sellable products like “Irani Bakhur 30ml” and link oils, bottles, and boxes for automatic deduction.
-          </div>
-          <button type="button" className="btn btn-primary btn-sm" onClick={onAddProduct}>
-            <Plus size={15} /> Create First Product
-          </button>
-        </div>
-      ) : (
-        <div className="item-grid">
-          {filteredProducts.map((product) => {
-            const unitCost = getEffectiveUnitCost(product, inventoryMap);
-            const profit = product.sellingPrice - unitCost;
-            const margin =
-              product.sellingPrice > 0 ? Math.round((profit / product.sellingPrice) * 100) : 0;
+      )}
 
-            let maxBuild = Infinity;
-            if (product.bom && product.bom.length > 0) {
-              for (const line of product.bom) {
-                const inv = inventoryMap.get(line.itemId);
-                if (!inv || line.quantity <= 0) {
-                  maxBuild = 0;
-                  break;
+      {subTab === 'products' && (
+        filteredProducts.length === 0 ? (
+          <div className="empty-state">
+            <div className="empty-icon"><Layers size={22} /></div>
+            <div className="empty-title">No products found</div>
+            <div className="empty-desc">Create sellable perfumes, attars, or multi-product gift bundles.</div>
+          </div>
+        ) : (
+          <div className="item-grid">
+            {filteredProducts.map((product) => {
+              const unitCost = getEffectiveUnitCost(product, inventoryMap, productsMap);
+              const profit = product.sellingPrice - unitCost;
+              const margin = product.sellingPrice > 0 ? Math.round((profit / product.sellingPrice) * 100) : 0;
+              const flat = expandProductBom(product, productsMap, 1);
+
+              let maxBuild = flat.size > 0 ? Infinity : null;
+              if (maxBuild !== null) {
+                for (const [itemId, q] of flat.entries()) {
+                  const inv = inventoryMap.get(itemId);
+                  if (!inv || q <= 0) { maxBuild = 0; break; }
+                  maxBuild = Math.min(maxBuild, Math.floor((Number(inv.stock) || 0) / q));
                 }
-                const possible = Math.floor((Number(inv.stock) || 0) / Number(line.quantity));
-                if (possible < maxBuild) maxBuild = possible;
               }
-            } else {
-              maxBuild = null;
-            }
 
-            return (
-              <article key={product.id} className="item-card">
-                <div className="item-card-top">
-                  <div style={{ minWidth: 0 }}>
-                    <h3 className="item-name">{product.name}</h3>
-                    <div className="item-tags">
-                      <span className="badge badge-neutral">
-                        {product.costMode === 'manual' ? 'Manual Cost' : 'Auto BOM Cost'}
-                      </span>
-                      {maxBuild !== null && (
-                        <span
-                          className={`badge ${
-                            maxBuild <= 0 ? 'badge-critical' : maxBuild <= 5 ? 'badge-low' : 'badge-ok'
-                          }`}
-                        >
-                          Can make {maxBuild} pcs
-                        </span>
-                      )}
+              return (
+                <article key={product.id} className="item-card">
+                  <div className="item-card-top">
+                    <div style={{ minWidth: 0 }}>
+                      <h3 className="item-name" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        {product.type === 'bundle' && <Gift size={14} style={{ color: 'var(--gold)' }} />}
+                        {product.name}
+                      </h3>
+                      <div className="item-tags">
+                        {product.type === 'bundle' && <span className="badge badge-gold">Bundle</span>}
+                        {product.family && <span className="badge badge-neutral">{product.family}</span>}
+                        {Number(product.readyStock) > 0 && (
+                          <span className="badge badge-blue num">{product.readyStock} ready</span>
+                        )}
+                        {maxBuild !== null && (
+                          <span className={`badge num ${maxBuild <= 0 ? 'badge-critical' : maxBuild <= 5 ? 'badge-low' : 'badge-ok'}`}>
+                            Can make {maxBuild}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <span className="badge badge-gold num">{margin}%</span>
+                  </div>
+
+                  <div className="price-strip">
+                    <div className="price-cell">
+                      <span className="price-cell-label">Retail</span>
+                      <span className="price-cell-val num">{formatBDT(product.sellingPrice)}</span>
+                    </div>
+                    <div className="price-cell">
+                      <span className="price-cell-label">Cost</span>
+                      <span className="price-cell-val num">{formatBDT(unitCost)}</span>
+                    </div>
+                    <div className="price-cell">
+                      <span className="price-cell-label">Profit</span>
+                      <span className="price-cell-val profit num">{formatBDT(profit)}</span>
                     </div>
                   </div>
-                  <div className="badge badge-gold num">{margin}% margin</div>
-                </div>
 
-                <div className="price-strip">
-                  <div className="price-cell">
-                    <span className="price-cell-label">Sell Price</span>
-                    <span className="price-cell-val num">{formatBDT(product.sellingPrice)}</span>
-                  </div>
-                  <div className="price-cell">
-                    <span className="price-cell-label">Cost Price</span>
-                    <span className="price-cell-val num">{formatBDT(unitCost)}</span>
-                  </div>
-                  <div className="price-cell">
-                    <span className="price-cell-label">Unit Profit</span>
-                    <span className="price-cell-val profit num">{formatBDT(profit)}</span>
-                  </div>
-                </div>
+                  {product.wholesalePrice > 0 && (
+                    <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                      Wholesale: <strong className="num" style={{ color: 'var(--gold-bright)' }}>{formatBDT(product.wholesalePrice)}</strong>
+                      {product.longevity ? ` · Longevity: ${product.longevity}` : ''}
+                    </div>
+                  )}
 
-                {product.bom && product.bom.length > 0 ? (
-                  <div className="bom-lines">
-                    {product.bom.map((line, i) => {
-                      const inv = inventoryMap.get(line.itemId);
-                      return (
-                        <div className="bom-line" key={i}>
-                          <span className="bom-line-name">
-                            {inv ? inv.name : 'Removed item'}
-                          </span>
-                          <span className="bom-line-qty num">
-                            -{formatQty(line.quantity, inv?.unit || '')}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    No linked inventory components.
-                  </p>
-                )}
+                  {(product.topNotes || product.middleNotes || product.baseNotes) && (
+                    <div className="notes-box">
+                      {product.topNotes && <div><strong>Top:</strong> {product.topNotes}</div>}
+                      {product.middleNotes && <div><strong>Heart:</strong> {product.middleNotes}</div>}
+                      {product.baseNotes && <div><strong>Base:</strong> {product.baseNotes}</div>}
+                    </div>
+                  )}
 
-                <div className="item-actions">
-                  <button
-                    type="button"
-                    className="btn btn-gold-outline btn-xs"
-                    onClick={() => onQuickOrderProduct(product)}
-                  >
-                    + Log Order
-                  </button>
-                  <span className="spacer" />
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    style={{ width: 32, height: 32 }}
-                    onClick={() => onEditProduct(product)}
-                    aria-label={`Edit ${product.name}`}
-                  >
-                    <Pencil size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    style={{ width: 32, height: 32, color: '#ef8a8a' }}
-                    onClick={() => onDeleteProduct(product)}
-                    aria-label={`Delete ${product.name}`}
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-        </div>
+                  {flat.size > 0 && (
+                    <div className="bom-lines">
+                      {Array.from(flat.entries()).slice(0, 5).map(([itemId, qty]) => {
+                        const inv = inventoryMap.get(itemId);
+                        return (
+                          <div className="bom-line" key={itemId}>
+                            <span className="bom-line-name">{inv ? inv.name : 'Removed item'}</span>
+                            <span className="bom-line-qty num">-{formatQty(qty, inv?.unit || '')}</span>
+                          </div>
+                        );
+                      })}
+                      {flat.size > 5 && <div className="field-hint">+{flat.size - 5} more items</div>}
+                    </div>
+                  )}
+
+                  <div className="item-actions">
+                    <button type="button" className="btn btn-gold-outline btn-xs" onClick={() => onQuickOrderProduct(product)}>
+                      + Order
+                    </button>
+                    {flat.size > 0 && (
+                      <button type="button" className="btn btn-secondary btn-xs" onClick={() => onBottleProduct(product)}>
+                        <PackageCheck size={12} /> Bottle
+                      </button>
+                    )}
+                    <span className="spacer" />
+                    <button type="button" className="icon-btn" style={{ width: 30, height: 30 }} onClick={() => onEditProduct(product)} aria-label="Edit product">
+                      <Pencil size={13} />
+                    </button>
+                    <button type="button" className="icon-btn" style={{ width: 30, height: 30, color: '#ef8a8a' }} onClick={() => onDeleteProduct(product)} aria-label="Delete product">
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )
+      )}
+
+      {subTab === 'lab' && (
+        <LabView
+          inventory={inventory}
+          batches={batches}
+          adjustments={adjustments}
+          onCreateBatch={onCreateBatch}
+          onUpdateBatchStatus={onUpdateBatchStatus}
+          onDeleteBatch={onDeleteBatch}
+        />
+      )}
+
+      {subTab === 'suppliers' && (
+        <SuppliersView
+          suppliers={suppliers}
+          inventory={inventory}
+          onSaveSupplier={onSaveSupplier}
+          onDeleteSupplier={onDeleteSupplier}
+        />
       )}
     </section>
   );
