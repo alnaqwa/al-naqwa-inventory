@@ -211,7 +211,7 @@ export function DashboardView({
       {lowStockItems.length > 0 && (
         <div className={`shortage-panel ${hasCritical ? 'critical' : ''}`}>
           <div className="card-header" style={{ marginBottom: 8 }}>
-            <div className="card-title" style={{ color: hasCritical ? '#f29393' : '#f2be6b' }}>
+            <div className="card-title" style={{ color: hasCritical ? 'var(--crimson-text)' : 'var(--amber-text)' }}>
               <AlertTriangle size={17} /> {t(lang, 'low_stock_panel')} ({lowStockItems.length})
             </div>
             <button type="button" className="btn btn-ghost btn-xs" onClick={() => onGoToTab('inventory', 'stock')}>

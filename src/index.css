@@ -117,7 +117,7 @@
   --bg-surface-hover: #eae4d9;
   --bg-input: #faf8f4;
   --bg-sidebar: #ffffff;
-  --bg-glass: rgba(255, 255, 255, 0.88);
+  --bg-glass: rgba(255, 255, 255, 0.96);
   --bg-toast: #1f1c18;
 
   --border-subtle: rgba(34, 28, 20, 0.09);
@@ -169,7 +169,7 @@
   --bg-surface-hover: #e2d8c6;
   --bg-input: #f4efe6;
   --bg-sidebar: #f6f1e8;
-  --bg-glass: rgba(246, 241, 232, 0.9);
+  --bg-glass: rgba(246, 241, 232, 0.96);
   --bg-toast: #262019;
 
   --border-subtle: rgba(54, 42, 26, 0.1);

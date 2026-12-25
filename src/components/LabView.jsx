@@ -37,11 +37,11 @@ export function LabView({
       ? meta.customBottleSizes
       : [3, 6, 10, 12, 15, 30, 50, 100];
     return [...new Set(base.map(Number).filter((n) => n > 0))].sort((a, b) => a - b);
-  }, [meta?.customBottleSizes]);
+  }, [meta]);
 
   const savedRecipes = useMemo(
     () => (Array.isArray(meta?.customRecipes) ? meta.customRecipes : []),
-    [meta?.customRecipes]
+    [meta]
   );
 
   const inventoryMap = useMemo(() => new Map(inventory.map((i) => [i.id, i])), [inventory]);
