@@ -244,7 +244,7 @@ export function CustomersView({
           <div className="empty-desc">Add a Pioneer Card member or log orders to build your repeat customer list automatically.</div>
         </div>
       ) : (
-        <div className="item-grid">
+        <div className="item-grid pioneer-grid">
           {filtered.map((c) => {
             const isExpanded = expandedKey === c.key;
             const slotCount = Math.min(c.req, 10);

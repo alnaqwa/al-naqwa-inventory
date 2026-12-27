@@ -191,7 +191,7 @@ export function DashboardView({
         <div className="demo-banner">
           <div className="demo-banner-text">
             <Sparkles size={15} style={{ flexShrink: 0 }} />
-            <span>Sample data loaded (<strong>Irani Bakhur 500 ml</strong> + 1 eligible loyalty card ready to test).</span>
+            <span>Sample data loaded (<strong>Irani Bakhur 500 ml</strong> + Pioneer loyalty cards ready to test).</span>
           </div>
           <button type="button" className="btn btn-gold-outline btn-xs" onClick={onOpenClearDemo}>Clear Demo Data</button>
         </div>
