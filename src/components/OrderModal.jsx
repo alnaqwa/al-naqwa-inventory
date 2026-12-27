@@ -14,11 +14,13 @@ import {
   ORDER_STATUSES,
   PAYMENT_METHODS,
   STOCK_INACTIVE_STATUSES,
+  computeFormulaBreakdown,
   expandProductBom,
   formatBDT,
   formatQty,
   getEffectiveUnitCost,
   getOrderItems,
+  getProductBaseVolumeMl,
   getTodayISO,
   round2,
 } from '../utils/constants';
@@ -28,6 +30,8 @@ import {
   detectProductSpec,
   normPhone,
 } from '../utils/loyalty';
+
+const ORDER_ML_PRESETS = [3, 6, 10, 12, 15, 30, 50, 100];
 
 export function OrderModal({
   open,
@@ -47,14 +51,15 @@ export function OrderModal({
   const inventoryMap = useMemo(() => new Map(inventory.map((i) => [i.id, i])), [inventory]);
   const productsMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
 
-  const makeDefaultLine = (pid, tier = 'retail') => {
+  const makeDefaultLine = (pid) => {
     const p = productsMap.get(pid) || products[0];
-    if (!p) return { productId: '', quantity: 1, unitPrice: 0, deductFrom: 'raw', isLoyaltyFree: false };
-    const price = tier === 'wholesale' && p.wholesalePrice > 0 ? p.wholesalePrice : p.sellingPrice;
+    if (!p) return { productId: '', quantity: 1, volumeMl: '', unitPrice: 0, deductFrom: 'raw', isLoyaltyFree: false };
+    const baseMl = p.type === 'single' ? getProductBaseVolumeMl(p, inventoryMap) : 0;
     return {
       productId: p.id,
       quantity: 1,
-      unitPrice: Number(price) || 0,
+      volumeMl: baseMl > 0 ? String(baseMl) : '',
+      unitPrice: Number(p.sellingPrice) || 0,
       deductFrom: 'raw',
       isLoyaltyFree: false,
     };
@@ -63,18 +68,23 @@ export function OrderModal({
   const [customerName, setCustomerName] = useState(order?.customerName || prefillCustomer?.name || '');
   const [phone, setPhone] = useState(order?.phone || prefillCustomer?.phone || '');
   const [orderDate, setOrderDate] = useState(order?.orderDate || getTodayISO());
-  const [priceTier, setPriceTier] = useState(order?.priceTier || 'retail');
   const [lines, setLines] = useState(() => {
     if (order) {
-      return getOrderItems(order).map((it) => ({
-        productId: it.productId,
-        quantity: Number(it.quantity) || 1,
-        unitPrice: Number(it.unitPrice) || 0,
-        deductFrom: it.deductFrom || 'raw',
-        isLoyaltyFree: Boolean(it.isLoyaltyFree),
-      }));
+      return getOrderItems(order).map((it) => {
+        const prod = productsMap.get(it.productId);
+        const fallbackMl = prod?.type === 'single' ? getProductBaseVolumeMl(prod, inventoryMap) : 0;
+        const mlVal = Number(it.volumeMl) > 0 ? Number(it.volumeMl) : fallbackMl;
+        return {
+          productId: it.productId,
+          quantity: Number(it.quantity) || 1,
+          volumeMl: mlVal > 0 ? String(mlVal) : '',
+          unitPrice: Number(it.unitPrice) || 0,
+          deductFrom: it.deductFrom || 'raw',
+          isLoyaltyFree: Boolean(it.isLoyaltyFree),
+        };
+      });
     }
-    return [makeDefaultLine(defaultProductId || products[0]?.id, 'retail')];
+    return [makeDefaultLine(defaultProductId || products[0]?.id)];
   });
   const [discount, setDiscount] = useState(order ? String(order.discount ?? 0) : '0');
   const [deliveryCharge, setDeliveryCharge] = useState(
@@ -122,19 +132,6 @@ export function OrderModal({
     return customerDirectory.find((c) => normPhone(c.phone) === qd) || null;
   }, [customerDirectory, phone]);
 
-  const handleTierSwitch = (nextTier) => {
-    setPriceTier(nextTier);
-    setLines((prev) =>
-      prev.map((l) => {
-        if (l.isLoyaltyFree) return l;
-        const p = productsMap.get(l.productId);
-        if (!p) return l;
-        const nextPrice = nextTier === 'wholesale' && p.wholesalePrice > 0 ? p.wholesalePrice : p.sellingPrice;
-        return { ...l, unitPrice: Number(nextPrice) || 0 };
-      })
-    );
-  };
-
   const updateLine = (idx, patch) => {
     setLines((prev) => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
     setError('');
@@ -143,36 +140,48 @@ export function OrderModal({
   const selectLineProduct = (idx, pid) => {
     const p = productsMap.get(pid);
     if (!p) return;
-    const price = priceTier === 'wholesale' && p.wholesalePrice > 0 ? p.wholesalePrice : p.sellingPrice;
+    const baseMl = p.type === 'single' ? getProductBaseVolumeMl(p, inventoryMap) : 0;
     updateLine(idx, {
       productId: pid,
-      unitPrice: Number(price) || 0,
+      volumeMl: baseMl > 0 ? String(baseMl) : '',
+      unitPrice: Number(p.sellingPrice) || 0,
       isLoyaltyFree: false,
       deductFrom: 'raw',
     });
   };
 
-  // Compute financials
+  // Compute financials (respecting custom ordered ml & product making formula!)
   const enrichedLines = useMemo(() => {
     return lines
       .map((l) => {
         const p = productsMap.get(l.productId);
         if (!p) return null;
         const qty = Math.max(0, Number(l.quantity) || 0);
-        const unitCost = getEffectiveUnitCost(p, inventoryMap, productsMap);
+        const baseMl = p.type === 'single' ? getProductBaseVolumeMl(p, inventoryMap) : 0;
+        const orderedMl = p.type === 'single' ? Math.max(0, Number(l.volumeMl) || baseMl) : 0;
+        const unitCost = getEffectiveUnitCost(p, inventoryMap, productsMap, { customVolumeMl: orderedMl });
         const unitPrice = l.isLoyaltyFree ? 0 : Math.max(0, Number(l.unitPrice) || 0);
         const spec = detectProductSpec(p, inventoryMap);
+        const isCustomMl = p.type === 'single' && orderedMl > 0 && baseMl > 0 && orderedMl !== baseMl;
+        const displayName = isCustomMl ? `${p.name} (${orderedMl}ml)` : p.name;
+        const formulaBreakdown =
+          p.type === 'single' && p.formula?.enabled && orderedMl > 0
+            ? computeFormulaBreakdown(p.formula, orderedMl, inventoryMap)
+            : null;
         return {
           productId: p.id,
-          productName: p.name,
+          productName: displayName,
           productKind: p.type === 'bundle' ? 'bundle' : spec.kind,
-          volumeMl: p.type === 'bundle' ? 0 : spec.volumeMl,
+          volumeMl: p.type === 'bundle' ? 0 : orderedMl || spec.volumeMl,
+          baseVolumeMl: baseMl,
+          isCustomMl,
           quantity: qty,
           unitPrice,
           unitCost,
           deductFrom: l.deductFrom || 'raw',
           isLoyaltyFree: Boolean(l.isLoyaltyFree),
           readyAvailable: Number(p.readyStock) || 0,
+          formulaBreakdown,
         };
       })
       .filter(Boolean);
@@ -247,7 +256,10 @@ export function OrderModal({
           neededReady.set(line.productId, (neededReady.get(line.productId) || 0) + line.quantity);
         } else {
           const p = productsMap.get(line.productId);
-          const flat = expandProductBom(p, productsMap, line.quantity);
+          const flat = expandProductBom(p, productsMap, line.quantity, 0, {
+            inventoryMap,
+            customVolumeMl: line.volumeMl,
+          });
           for (const [itemId, qty] of flat.entries()) {
             neededRaw.set(itemId, round2((neededRaw.get(itemId) || 0) + qty));
           }
@@ -316,8 +328,7 @@ export function OrderModal({
       customerName: customerName.trim(),
       phone: phone.trim(),
       orderDate: orderDate || getTodayISO(),
-      priceTier,
-      items: enrichedLines,
+      items: enrichedLines.map(({ formulaBreakdown: _fb, readyAvailable: _ra, ...rest }) => rest),
       productId: primary.productId,
       productName: summaryName,
       quantity: totalQty,
@@ -477,42 +488,36 @@ export function OrderModal({
           </div>
         )}
 
-        {/* Date & Retail/Wholesale Toggle */}
-        <div className="form-grid-2">
-          <div className="field">
-            <label className="field-label" htmlFor="ord-date">Order Date</label>
-            <input id="ord-date" className="input" type="date" value={orderDate} onChange={(e) => setOrderDate(e.target.value)} required />
-          </div>
-          <div className="field">
-            <span className="field-label">Pricing Tier</span>
-            <div className="segmented" style={{ marginBottom: 0, width: '100%' }}>
-              <button type="button" className={`segmented-btn ${priceTier === 'retail' ? 'active' : ''}`} style={{ flex: 1, justifyContent: 'center' }} onClick={() => handleTierSwitch('retail')}>
-                Retail
-              </button>
-              <button type="button" className={`segmented-btn ${priceTier === 'wholesale' ? 'active' : ''}`} style={{ flex: 1, justifyContent: 'center' }} onClick={() => handleTierSwitch('wholesale')}>
-                Wholesale
-              </button>
-            </div>
-          </div>
+        {/* Order Date (wholesale removed) */}
+        <div className="field">
+          <label className="field-label" htmlFor="ord-date">Order Date</label>
+          <input id="ord-date" className="input" type="date" value={orderDate} onChange={(e) => setOrderDate(e.target.value)} required />
         </div>
 
-        {/* Multi-Item Cart */}
+        {/* Multi-Item Cart with Customizable ml */}
         <div className="field">
           <div className="field-label">
             <span>Order Items (Cart)</span>
             <button
               type="button"
               className="btn btn-gold-outline btn-xs"
-              onClick={() => setLines((prev) => [...prev, makeDefaultLine(products[0]?.id, priceTier)])}
+              onClick={() => setLines((prev) => [...prev, makeDefaultLine(products[0]?.id)])}
               disabled={products.length === 0}
             >
               <Plus size={13} /> Add Item
             </button>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {lines.map((line, idx) => {
               const p = productsMap.get(line.productId);
               const readyAvail = p ? restoredReadyMap.get(p.id) ?? 0 : 0;
+              const enr = enrichedLines[idx];
+              const baseMl = p?.type === 'single' ? getProductBaseVolumeMl(p, inventoryMap) : 0;
+              const curMl = Number(line.volumeMl) || baseMl;
+              const suggestedScaledPrice =
+                p && baseMl > 0 && curMl > 0 && curMl !== baseMl
+                  ? Math.round((Number(p.sellingPrice) || 0) * (curMl / baseMl))
+                  : null;
               return (
                 <div className="cart-item-card" key={idx}>
                   <div className="cart-item-top">
@@ -524,7 +529,7 @@ export function OrderModal({
                     >
                       {products.map((prod) => (
                         <option key={prod.id} value={prod.id}>
-                          {prod.name} ({formatBDT(priceTier === 'wholesale' && prod.wholesalePrice > 0 ? prod.wholesalePrice : prod.sellingPrice)})
+                          {prod.name} ({formatBDT(prod.sellingPrice)})
                         </option>
                       ))}
                     </select>
@@ -539,6 +544,62 @@ export function OrderModal({
                       <Trash2 size={14} />
                     </button>
                   </div>
+
+                  {/* Custom ml Selector for single products */}
+                  {p?.type === 'single' && (
+                    <div className="order-ml-box">
+                      <div className="order-ml-head">
+                        <span className="field-hint">Size (ml per unit)</span>
+                        {suggestedScaledPrice !== null && !line.isLoyaltyFree && Number(line.unitPrice) !== suggestedScaledPrice && (
+                          <button
+                            type="button"
+                            className="btn btn-gold-outline btn-xs"
+                            style={{ minHeight: 22, fontSize: 10.5, padding: '0 8px' }}
+                            onClick={() => updateLine(idx, { unitPrice: suggestedScaledPrice })}
+                          >
+                            Scale price → {formatBDT(suggestedScaledPrice)}
+                          </button>
+                        )}
+                      </div>
+                      <div className="order-ml-row">
+                        <input
+                          className="input num"
+                          type="number"
+                          min="0.5"
+                          step="any"
+                          value={line.volumeMl}
+                          placeholder={baseMl ? String(baseMl) : 'ml'}
+                          onChange={(e) => updateLine(idx, { volumeMl: e.target.value })}
+                          style={{ width: 76, minHeight: 32, textAlign: 'center', fontWeight: 700, padding: '0 6px' }}
+                        />
+                        <div className="ml-pill-row">
+                          {ORDER_ML_PRESETS.map((sz) => (
+                            <button
+                              key={sz}
+                              type="button"
+                              className={`chip ${Number(line.volumeMl) === sz ? 'active' : ''}`}
+                              style={{ minHeight: 26, padding: '0 8px', fontSize: 11 }}
+                              onClick={() => updateLine(idx, { volumeMl: String(sz) })}
+                            >
+                              {sz}ml
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      {enr?.formulaBreakdown && (
+                        <div className="formula-mini-pill" style={{ marginTop: 6 }}>
+                          <span>
+                            <strong className="num">{enr.formulaBreakdown.volumeMl}ml</strong>:{' '}
+                            <span className="num">{enr.formulaBreakdown.oilMl}ml</span> oil ({formatBDT(enr.formulaBreakdown.oilCost)}) +{' '}
+                            <span className="num">{enr.formulaBreakdown.otherTotalMl}ml</span> other ({formatBDT(enr.formulaBreakdown.otherTotalCost)})
+                          </span>
+                          <strong className="num" style={{ color: 'var(--gold-bright)' }}>
+                            Cost {formatBDT(enr.unitCost)}
+                          </strong>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="cart-item-bottom">
                     <div>
@@ -584,7 +645,7 @@ export function OrderModal({
                         value={line.deductFrom}
                         onChange={(e) => updateLine(idx, { deductFrom: e.target.value })}
                       >
-                        <option value="raw">Deduct: Raw BOM</option>
+                        <option value="raw">Deduct: Raw Formula / BOM</option>
                         <option value="ready">Deduct: Ready Stock ({readyAvail})</option>
                       </select>
 
@@ -594,7 +655,7 @@ export function OrderModal({
                           checked={line.isLoyaltyFree}
                           onChange={(e) => {
                             const free = e.target.checked;
-                            const origPrice = p ? (priceTier === 'wholesale' && p.wholesalePrice > 0 ? p.wholesalePrice : p.sellingPrice) : 0;
+                            const origPrice = p ? Number(p.sellingPrice) || 0 : 0;
                             updateLine(idx, { isLoyaltyFree: free, unitPrice: free ? 0 : origPrice });
                           }}
                           style={{ appearance: 'auto', WebkitAppearance: 'auto', width: 14, height: 14 }}

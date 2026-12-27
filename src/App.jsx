@@ -1046,7 +1046,7 @@ export default function App() {
           </button>
         </div>
         <div className="sidebar-foot">
-          <span style={{ color: 'var(--gold)', fontWeight: 600 }}>v3.1 · Offline-Ready</span>
+          <span style={{ color: 'var(--gold)', fontWeight: 600 }}>v3.2 · Offline-Ready</span>
           <span>IndexedDB · BDT ৳</span>
         </div>
       </nav>

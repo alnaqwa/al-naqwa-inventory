@@ -1,5 +1,8 @@
 export const CATEGORIES = [
-  'Fragrance Oils',
+  'Attar Oils',
+  'Perfume Oils',
+  'Perfumes',
+  'Fragrance Oils', // legacy compatibility
   'IPM',
   "Perfumer's Alcohol",
   'Perfume Bottles',
@@ -9,7 +12,26 @@ export const CATEGORIES = [
   'Custom/Other',
 ];
 
+export const OIL_CATEGORIES = ['Attar Oils', 'Perfume Oils', 'Fragrance Oils'];
+export const PERFUME_CATEGORIES = ['Perfumes'];
+export const FRAGRANCE_LIQUID_CATEGORIES = ['Attar Oils', 'Perfume Oils', 'Perfumes', 'Fragrance Oils'];
+export const BASE_MIX_CATEGORIES = ['IPM', "Perfumer's Alcohol"];
+
+export const isOilCategory = (cat) => OIL_CATEGORIES.includes(cat);
+export const isPerfumeCategory = (cat) => PERFUME_CATEGORIES.includes(cat);
+export const isFragranceLiquidCategory = (cat) => FRAGRANCE_LIQUID_CATEGORIES.includes(cat);
+
+export const FORMULA_PRESETS = [
+  { key: 'attar_50_50', label: 'Attar Oil (50% / 50%)', kind: 'attar', oilPct: 50, otherPct: 50 },
+  { key: 'perfume_25_75', label: 'Perfume (25% / 75%)', kind: 'perfume', oilPct: 25, otherPct: 75 },
+  { key: 'extrait_30_70', label: 'Extrait (30% / 70%)', kind: 'perfume', oilPct: 30, otherPct: 70 },
+  { key: 'pure_100', label: 'Pure Oil (100%)', kind: 'attar', oilPct: 100, otherPct: 0 },
+];
+
 export const CATEGORY_DEFAULTS = {
+  'Attar Oils': { unit: 'ml', threshold: 150, hasGrade: true },
+  'Perfume Oils': { unit: 'ml', threshold: 150, hasGrade: true },
+  Perfumes: { unit: 'ml', threshold: 200, hasGrade: true },
   'Fragrance Oils': { unit: 'ml', threshold: 150, hasGrade: true },
   IPM: { unit: 'ml', threshold: 250, hasGrade: false },
   "Perfumer's Alcohol": { unit: 'ml', threshold: 300, hasGrade: false },
@@ -43,7 +65,6 @@ export const SALES_CHANNELS = [
   'WhatsApp',
   'Instagram',
   'Referral',
-  'Wholesale',
   'Walk-in',
 ];
 
@@ -209,15 +230,147 @@ export function getOrderItems(order) {
   ];
 }
 
-// Expand a product (single or bundle with nested products) into flat raw inventory BOM map
-export function expandProductBom(product, productsMap, multiplier = 1, depth = 0) {
+/**
+ * Return the base volume (ml) of a single product, reading explicit volumeMl or parsing name.
+ */
+export function getProductBaseVolumeMl(product, inventoryMap = new Map()) {
+  if (!product) return 0;
+  if (Number(product.volumeMl) > 0) return Number(product.volumeMl);
+  const nameLower = String(product.name || '').toLowerCase();
+  const m = nameLower.match(/(\d+(?:\.\d+)?)\s*ml\b/);
+  if (m) return Number(m[1]) || 0;
+  if (Array.isArray(product.bom)) {
+    const liq = product.bom.find((l) => {
+      const inv = inventoryMap.get(l.itemId);
+      return inv && isFragranceLiquidCategory(inv.category);
+    });
+    if (liq) return Number(liq.quantity) || 0;
+  }
+  return 0;
+}
+
+/**
+ * Calculate the exact oil + "other things" ml split and cost breakdown for a formula object
+ * at any target volumeMl (e.g., 6ml attar at 50/50 -> 3ml raw oil + 3ml other; 500ml -> 250ml + 250ml;
+ * perfume 500ml at 25/75 -> 125ml raw oil + 375ml other).
+ */
+export function computeFormulaBreakdown(formula, volumeMl, inventoryMap = new Map()) {
+  const vol = Math.max(0, Number(volumeMl) || 0);
+  const oilPct = Math.max(0, Number(formula?.oilPct) || 0);
+  const oilItem = formula?.oilItemId ? inventoryMap.get(formula.oilItemId) : null;
+  const oilCostPerMl = oilItem ? Number(oilItem.costPerUnit) || 0 : 0;
+  const oilMl = round2((vol * oilPct) / 100);
+  const oilCost = round2(oilMl * oilCostPerMl);
+
+  const otherItems = Array.isArray(formula?.otherItems) ? formula.otherItems : [];
+  const otherBreakdown = [];
+  let otherTotalPct = 0;
+  let otherTotalMl = 0;
+  let otherTotalCost = 0;
+
+  for (const row of otherItems) {
+    const pct = Math.max(0, Number(row?.pct) || 0);
+    if (pct <= 0) continue;
+    const ml = round2((vol * pct) / 100);
+    const inv = row?.itemId ? inventoryMap.get(row.itemId) : null;
+    const costPerMl =
+      row?.costPerMlOverride !== '' && row?.costPerMlOverride != null && !Number.isNaN(Number(row.costPerMlOverride))
+        ? Math.max(0, Number(row.costPerMlOverride))
+        : inv
+        ? Number(inv.costPerUnit) || 0
+        : 0;
+    const cost = round2(ml * costPerMl);
+    otherTotalPct = round2(otherTotalPct + pct);
+    otherTotalMl = round2(otherTotalMl + ml);
+    otherTotalCost = round2(otherTotalCost + cost);
+    otherBreakdown.push({
+      itemId: row?.itemId || '',
+      name: inv?.name || row?.label || 'Other Mix',
+      pct,
+      ml,
+      costPerMl,
+      cost,
+      tracked: Boolean(inv),
+    });
+  }
+
+  // Optional fallback extra "other things" cost per ml (for untagged additives like distilled water/fixatives)
+  const customOtherCostPerMl = Math.max(0, Number(formula?.customOtherCostPerMl) || 0);
+  const totalPct = round2(oilPct + otherTotalPct);
+  const remainingPct = Math.max(0, round2(100 - totalPct));
+  const customOtherMl = round2((vol * remainingPct) / 100);
+  const customOtherCost =
+    customOtherCostPerMl > 0
+      ? round2((otherBreakdown.length === 0 ? vol * ((100 - oilPct) / 100) : customOtherMl) * customOtherCostPerMl)
+      : 0;
+  if (customOtherCost > 0) {
+    otherTotalCost = round2(otherTotalCost + customOtherCost);
+  }
+
+  const liquidCost = round2(oilCost + otherTotalCost);
+  const liquidCostPerMl = vol > 0 ? round2(liquidCost / vol) : 0;
+
+  return {
+    volumeMl: vol,
+    oilItemId: formula?.oilItemId || '',
+    oilName: oilItem?.name || 'Raw Oil',
+    oilPct,
+    oilMl,
+    oilCostPerMl,
+    oilCost,
+    otherBreakdown,
+    otherTotalPct,
+    otherTotalMl,
+    otherTotalCost,
+    customOtherCostPerMl,
+    customOtherCost,
+    totalPct,
+    liquidCost,
+    liquidCostPerMl,
+  };
+}
+
+// Expand a product (single formula, legacy BOM, or bundle) into flat raw inventory deduction map.
+// Supports options.customVolumeMl to dynamically scale oil & other ingredients in custom-ml orders.
+export function expandProductBom(product, productsMap, multiplier = 1, depth = 0, options = {}) {
   const result = new Map();
   if (!product || depth > 4) return result;
+  const inventoryMap = options.inventoryMap || new Map();
+  const customVol = Number(options.customVolumeMl) || 0;
 
+  if (product.type === 'single' && product.formula?.enabled) {
+    const targetVol = customVol > 0 ? customVol : getProductBaseVolumeMl(product, inventoryMap) || 30;
+    const fb = computeFormulaBreakdown(product.formula, targetVol, inventoryMap);
+    if (fb.oilItemId && fb.oilMl > 0) {
+      const q = round2(fb.oilMl * multiplier);
+      result.set(fb.oilItemId, round2((result.get(fb.oilItemId) || 0) + q));
+    }
+    for (const o of fb.otherBreakdown) {
+      if (o.itemId && o.ml > 0) {
+        const q = round2(o.ml * multiplier);
+        result.set(o.itemId, round2((result.get(o.itemId) || 0) + q));
+      }
+    }
+    // Add fixed packaging items (bottles, boxes, packets) per unit sold — NOT scaled by ml
+    if (Array.isArray(product.bom)) {
+      for (const line of product.bom) {
+        if (!line.itemId) continue;
+        const qty = round2((Number(line.quantity) || 0) * multiplier);
+        if (qty > 0) result.set(line.itemId, round2((result.get(line.itemId) || 0) + qty));
+      }
+    }
+    return result;
+  }
+
+  // Legacy BOM mode (with smart proportional ml scaling when customVolumeMl is ordered)
   if (Array.isArray(product.bom)) {
+    const baseVol = product.type === 'single' ? getProductBaseVolumeMl(product, inventoryMap) : 0;
+    const scaleMl = customVol > 0 && baseVol > 0 ? customVol / baseVol : 1;
     for (const line of product.bom) {
       if (!line.itemId) continue;
-      const qty = round2((Number(line.quantity) || 0) * multiplier);
+      const inv = inventoryMap.get(line.itemId);
+      const shouldScale = scaleMl !== 1 && inv && (inv.unit === 'ml' || isFragranceLiquidCategory(inv.category));
+      const qty = round2((Number(line.quantity) || 0) * (shouldScale ? scaleMl : 1) * multiplier);
       if (qty > 0) result.set(line.itemId, round2((result.get(line.itemId) || 0) + qty));
     }
   }
@@ -230,7 +383,8 @@ export function expandProductBom(product, productsMap, multiplier = 1, depth = 0
         child,
         productsMap,
         (Number(sub.quantity) || 1) * multiplier,
-        depth + 1
+        depth + 1,
+        { inventoryMap }
       );
       for (const [k, v] of childMap.entries()) {
         result.set(k, round2((result.get(k) || 0) + v));
@@ -241,21 +395,49 @@ export function expandProductBom(product, productsMap, multiplier = 1, depth = 0
   return result;
 }
 
-export function computeProductAutoCost(product, inventoryMap, productsMap = new Map()) {
-  const flat = expandProductBom(product, productsMap, 1);
+export function computeProductAutoCost(product, inventoryMap, productsMap = new Map(), options = {}) {
+  const opts = { ...options, inventoryMap };
+  const flat = expandProductBom(product, productsMap, 1, 0, opts);
   let total = 0;
   for (const [itemId, qty] of flat.entries()) {
     const item = inventoryMap.get(itemId);
     if (!item) continue;
     total += (Number(item.costPerUnit) || 0) * qty;
   }
+  // Include optional un-tracked custom "other things" cost per ml from formula
+  if (product?.type === 'single' && product?.formula?.enabled) {
+    const vol = Number(options.customVolumeMl) > 0
+      ? Number(options.customVolumeMl)
+      : getProductBaseVolumeMl(product, inventoryMap) || 30;
+    const fb = computeFormulaBreakdown(product.formula, vol, inventoryMap);
+    if (fb.customOtherCost > 0) total += fb.customOtherCost;
+  } else if (product?.type === 'bundle' && Array.isArray(product.bundleItems)) {
+    for (const sub of product.bundleItems) {
+      const child = productsMap.get(sub.productId);
+      if (child?.formula?.enabled) {
+        const vol = getProductBaseVolumeMl(child, inventoryMap) || 30;
+        const fb = computeFormulaBreakdown(child.formula, vol, inventoryMap);
+        if (fb.customOtherCost > 0) total += fb.customOtherCost * (Number(sub.quantity) || 1);
+      }
+    }
+  }
   return round2(total);
 }
 
-export function getEffectiveUnitCost(product, inventoryMap, productsMap = new Map()) {
+export function getEffectiveUnitCost(product, inventoryMap, productsMap = new Map(), options = {}) {
   if (!product) return 0;
-  if (product.costMode === 'manual') return round2(product.manualCost);
-  const auto = computeProductAutoCost(product, inventoryMap, productsMap);
+  if (product.formula?.enabled) {
+    return computeProductAutoCost(product, inventoryMap, productsMap, options);
+  }
+  if (product.costMode === 'manual') {
+    const customVol = Number(options.customVolumeMl) || 0;
+    const baseVol = getProductBaseVolumeMl(product, inventoryMap);
+    if (customVol > 0 && baseVol > 0 && customVol !== baseVol) {
+      return round2((Number(product.manualCost) || 0) * (customVol / baseVol));
+    }
+    return round2(product.manualCost);
+  }
+  const auto = computeProductAutoCost(product, inventoryMap, productsMap, options);
   return auto > 0 ? auto : round2(product.manualCost);
 }
 

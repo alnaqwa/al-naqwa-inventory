@@ -9,6 +9,7 @@ import {
   getDefaultThreshold,
   getDefaultUnit,
   getTodayISO,
+  isFragranceLiquidCategory,
   formatQty,
   formatBDT,
 } from '../utils/constants';
@@ -16,15 +17,18 @@ import {
 export function InventoryItemModal({ open, item, suppliers = [], onClose, onSave }) {
   const isEditing = Boolean(item?.id);
   const [name, setName] = useState(item?.name || '');
-  const [category, setCategory] = useState(item?.category || 'Fragrance Oils');
+  const [category, setCategory] = useState(item?.category || 'Attar Oils');
   const [unit, setUnit] = useState(
-    item?.unit || getDefaultUnit(item?.category || 'Fragrance Oils')
+    item?.unit || getDefaultUnit(item?.category || 'Attar Oils')
   );
   const [stock, setStock] = useState(item ? String(item.stock ?? '') : '');
   const [grade, setGrade] = useState(item ? item.grade || '' : 'Grade A');
   const [costPerUnit, setCostPerUnit] = useState(item ? String(item.costPerUnit ?? '') : '');
   const [threshold, setThreshold] = useState(
     item ? String(item.threshold ?? getDefaultThreshold(item.category)) : '150'
+  );
+  const [formulaOilPct, setFormulaOilPct] = useState(
+    item?.formula?.oilPct ? String(item.formula.oilPct) : ''
   );
   const [supplierId, setSupplierId] = useState(item?.supplierId || '');
   const [family, setFamily] = useState(item?.family || '');
@@ -36,8 +40,10 @@ export function InventoryItemModal({ open, item, suppliers = [], onClose, onSave
     if (!isEditing) {
       setUnit(getDefaultUnit(nextCategory));
       setThreshold(String(getDefaultThreshold(nextCategory)));
-      if (nextCategory !== 'Fragrance Oils' && grade === 'Grade A') setGrade('');
-      else if (nextCategory === 'Fragrance Oils' && !grade) setGrade('Grade A');
+      if (!isFragranceLiquidCategory(nextCategory) && grade === 'Grade A') setGrade('');
+      else if (isFragranceLiquidCategory(nextCategory) && !grade) setGrade('Grade A');
+      if (nextCategory === 'Perfumes' && !formulaOilPct) setFormulaOilPct('25');
+      else if ((nextCategory === 'Attar Oils' || nextCategory === 'Perfume Oils') && !formulaOilPct) setFormulaOilPct('50');
     }
   };
 
@@ -63,6 +69,11 @@ export function InventoryItemModal({ open, item, suppliers = [], onClose, onSave
       setError('Low-stock alert threshold must be 0 or higher.');
       return;
     }
+    const pctNum = Number(formulaOilPct);
+    const formula =
+      isFragranceLiquidCategory(category) && pctNum > 0 && pctNum <= 100
+        ? { ...(item?.formula || {}), oilPct: pctNum }
+        : null;
     onSave({
       id: item?.id,
       name: trimmed,
@@ -74,6 +85,7 @@ export function InventoryItemModal({ open, item, suppliers = [], onClose, onSave
       threshold: parsedThreshold,
       supplierId,
       family,
+      formula,
       notes: notes.trim(),
     });
   };
@@ -225,6 +237,42 @@ export function InventoryItemModal({ open, item, suppliers = [], onClose, onSave
             </select>
           </div>
         </div>
+
+        {isFragranceLiquidCategory(category) && (
+          <div className="surface-card" style={{ padding: '12px 14px', background: 'var(--hover-tint)' }}>
+            <div className="field-label" style={{ marginBottom: 6 }}>
+              <span>Default Making Ratio (% Raw Oil vs Other)</span>
+              <span className="field-hint">optional</span>
+            </div>
+            <div className="quick-add-row" style={{ marginBottom: 8 }}>
+              <button type="button" className={`chip ${formulaOilPct === '50' ? 'active' : ''}`} style={{ minHeight: 28, fontSize: 11 }} onClick={() => setFormulaOilPct('50')}>
+                Attar 50% / 50%
+              </button>
+              <button type="button" className={`chip ${formulaOilPct === '25' ? 'active' : ''}`} style={{ minHeight: 28, fontSize: 11 }} onClick={() => setFormulaOilPct('25')}>
+                Perfume 25% / 75%
+              </button>
+              <button type="button" className={`chip ${formulaOilPct === '30' ? 'active' : ''}`} style={{ minHeight: 28, fontSize: 11 }} onClick={() => setFormulaOilPct('30')}>
+                Extrait 30% / 70%
+              </button>
+              <button type="button" className={`chip ${formulaOilPct === '' || formulaOilPct === '100' ? 'active' : ''}`} style={{ minHeight: 28, fontSize: 11 }} onClick={() => setFormulaOilPct('100')}>
+                Pure 100%
+              </button>
+            </div>
+            <div className="form-grid-2" style={{ alignItems: 'center' }}>
+              <div className="field">
+                <label className="field-label" htmlFor="inv-oil-pct">Raw Oil %</label>
+                <input id="inv-oil-pct" className="input num" type="number" min="1" max="100" step="any" placeholder="e.g. 50 or 25" value={formulaOilPct} onChange={(e) => setFormulaOilPct(e.target.value)} style={{ minHeight: 38 }} />
+              </div>
+              {Number(stock) > 0 && Number(formulaOilPct) > 0 && Number(formulaOilPct) < 100 && (
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                  In <strong>{stock} {unit}</strong>:<br />
+                  <strong className="num" style={{ color: 'var(--gold-bright)' }}>{Math.round(Number(stock) * Number(formulaOilPct) / 100 * 100) / 100} {unit}</strong> raw oil +{' '}
+                  <strong className="num">{Math.round(Number(stock) * (100 - Number(formulaOilPct)) / 100 * 100) / 100} {unit}</strong> other
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         <div className="field">
           <label className="field-label" htmlFor="inv-notes">

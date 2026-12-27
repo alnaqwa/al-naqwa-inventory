@@ -19,6 +19,7 @@ import {
   formatQty,
   generateId,
   getTodayISO,
+  isOilCategory,
   round2,
 } from '../utils/constants';
 
@@ -61,7 +62,7 @@ export function LabView({
     const rows = [];
     const targetOil =
       (prefillOilId && inventoryMap.get(prefillOilId)) ||
-      inventory.find((i) => i.category === 'Fragrance Oils') ||
+      inventory.find((i) => isOilCategory(i.category)) ||
       liquidItems[0];
     const ipm = inventory.find((i) => i.category === 'IPM');
     const alc = inventory.find((i) => i.category === "Perfumer's Alcohol");
@@ -233,7 +234,7 @@ export function LabView({
 
   const applyPreset = (oilP, ipmP, alcP) => {
     setMixMode('percent');
-    const firstOil = inventory.find((i) => i.category === 'Fragrance Oils') || liquidItems[0];
+    const firstOil = inventory.find((i) => isOilCategory(i.category)) || liquidItems[0];
     const ipm = inventory.find((i) => i.category === 'IPM');
     const alc = inventory.find((i) => i.category === "Perfumer's Alcohol");
     const next = [];
@@ -310,7 +311,6 @@ export function LabView({
       name: batchName.trim() || `${computedIngredients[0].name} Custom ${sizeNum}ml`,
       type: 'single',
       sellingPrice: suggestedPrice,
-      wholesalePrice: 0,
       readyStock: 0,
       costMode: 'auto',
       manualCost: costPerBottle,

@@ -17,16 +17,21 @@ import {
   Gift,
 } from 'lucide-react';
 import {
-  CATEGORIES,
+  BASE_MIX_CATEGORIES,
+  computeFormulaBreakdown,
   daysBetweenISO,
   estimateDaysLeftMap,
   expandProductBom,
   formatBDT,
   formatQty,
   getEffectiveUnitCost,
+  getProductBaseVolumeMl,
   getTodayISO,
+  isFragranceLiquidCategory,
   isItemLowStock,
   isItemOutOfStock,
+  isOilCategory,
+  isPerfumeCategory,
 } from '../utils/constants';
 import { t } from '../utils/i18n';
 import { exportInventoryCSV } from '../utils/csv';
@@ -94,11 +99,18 @@ export function InventoryView({
   const productsMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const daysLeftMap = useMemo(() => estimateDaysLeftMap(inventory, orders), [inventory, orders]);
 
+  const getItemGroup = (item) => {
+    if (isOilCategory(item.category)) return 'Oils';
+    if (isPerfumeCategory(item.category)) return 'Perfumes';
+    if (BASE_MIX_CATEGORIES.includes(item.category)) return 'Bases & Mix';
+    return 'Packaging';
+  };
+
   const categoryCounts = useMemo(() => {
-    const counts = { All: inventory.length, 'Low Stock': 0 };
-    for (const cat of CATEGORIES) counts[cat] = 0;
+    const counts = { All: inventory.length, Oils: 0, Perfumes: 0, 'Bases & Mix': 0, Packaging: 0, 'Low Stock': 0 };
     for (const item of inventory) {
-      counts[item.category] = (counts[item.category] || 0) + 1;
+      const grp = getItemGroup(item);
+      counts[grp] = (counts[grp] || 0) + 1;
       if (isItemLowStock(item)) counts['Low Stock'] += 1;
     }
     return counts;
@@ -109,7 +121,7 @@ export function InventoryView({
     return inventory
       .filter((item) => {
         if (selectedCategory === 'Low Stock' && !isItemLowStock(item)) return false;
-        if (selectedCategory !== 'All' && selectedCategory !== 'Low Stock' && item.category !== selectedCategory) return false;
+        if (selectedCategory !== 'All' && selectedCategory !== 'Low Stock' && getItemGroup(item) !== selectedCategory) return false;
         if (q) {
           const hay = `${item.name} ${item.category} ${item.grade || ''} ${item.family || ''} ${item.notes || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
@@ -123,6 +135,18 @@ export function InventoryView({
         return a.name.localeCompare(b.name);
       });
   }, [inventory, search, selectedCategory]);
+
+  const groupedInventory = useMemo(() => {
+    const order = [
+      { key: 'Oils', label: 'Oils (Attar & Raw Oils)' },
+      { key: 'Perfumes', label: 'Perfumes (EDP / Blends)' },
+      { key: 'Bases & Mix', label: 'Other Things (IPM, Alcohol & Mix)' },
+      { key: 'Packaging', label: 'Bottles, Boxes & Packaging' },
+    ];
+    return order
+      .map((g) => ({ ...g, items: filteredInventory.filter((it) => getItemGroup(it) === g.key) }))
+      .filter((g) => g.items.length > 0);
+  }, [filteredInventory]);
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -138,7 +162,7 @@ export function InventoryView({
     [inventory]
   );
 
-  const filterOptions = ['All', 'Low Stock', ...CATEGORIES];
+  const filterOptions = ['All', 'Oils', 'Perfumes', 'Bases & Mix', 'Packaging', 'Low Stock'];
 
   return (
     <section className="page-section">
@@ -221,7 +245,6 @@ export function InventoryView({
           <div className="chip-strip">
             {filterOptions.map((cat) => {
               const count = categoryCounts[cat] || 0;
-              if (cat !== 'All' && cat !== 'Low Stock' && count === 0 && selectedCategory !== cat) return null;
               return (
                 <button key={cat} type="button" className={`chip ${selectedCategory === cat ? 'active' : ''}`} onClick={() => setSelectedCategory(cat)}>
                   {cat === 'Low Stock' && <AlertTriangle size={12} />}
@@ -235,98 +258,127 @@ export function InventoryView({
             <div className="empty-state">
               <div className="empty-icon"><Package size={22} /></div>
               <div className="empty-title">No inventory items found</div>
-              <div className="empty-desc">Add oils, bottles, boxes, and packets to start tracking stock and alerts.</div>
+              <div className="empty-desc">Add oils, perfumes, bases (IPM/alcohol), bottles, or boxes to track stock and alerts.</div>
             </div>
           ) : (
-            <div className="item-grid">
-              {filteredInventory.map((item) => {
-                const isOut = isItemOutOfStock(item);
-                const isLow = isItemLowStock(item);
-                const stockNum = Number(item.stock) || 0;
-                const threshNum = Math.max(1, Number(item.threshold) || 1);
-                const pct = Math.max(0, Math.min(100, Math.round((stockNum / (threshNum * 2.5)) * 100)));
-                const itemValue = stockNum * (Number(item.costPerUnit) || 0);
-                const daysLeft = daysLeftMap.get(item.id);
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
+              {groupedInventory.map((group) => (
+                <div key={group.key}>
+                  {selectedCategory === 'All' && (
+                    <div className="inv-group-heading">
+                      <span>{group.label}</span>
+                      <span className="chip-count num">{group.items.length}</span>
+                    </div>
+                  )}
+                  <div className="item-grid">
+                    {group.items.map((item) => {
+                      const isOut = isItemOutOfStock(item);
+                      const isLow = isItemLowStock(item);
+                      const stockNum = Number(item.stock) || 0;
+                      const threshNum = Math.max(1, Number(item.threshold) || 1);
+                      const pct = Math.max(0, Math.min(100, Math.round((stockNum / (threshNum * 2.5)) * 100)));
+                      const itemValue = stockNum * (Number(item.costPerUnit) || 0);
+                      const daysLeft = daysLeftMap.get(item.id);
+                      const isLiquid = isFragranceLiquidCategory(item.category);
+                      const hasRatio = isLiquid && item.formula?.oilPct > 0 && item.formula.oilPct < 100;
+                      const rawShare = hasRatio ? Math.round((stockNum * item.formula.oilPct) / 100 * 100) / 100 : null;
+                      const otherShare = hasRatio ? Math.round((stockNum - rawShare) * 100) / 100 : null;
 
-                return (
-                  <article key={item.id} className={`item-card ${isOut ? 'is-out' : isLow ? 'is-low' : ''}`}>
-                    <div className="item-card-top">
-                      <div style={{ minWidth: 0 }}>
-                        <h3 className="item-name">{item.name}</h3>
-                        <div className="item-tags">
-                          <span className="badge badge-neutral">{item.category}</span>
-                          {item.grade && <span className="badge badge-gold">{item.grade}</span>}
-                          {isOut ? (
-                            <span className="badge badge-critical">Out of Stock</span>
-                          ) : isLow ? (
-                            <span className="badge badge-low"><AlertTriangle size={11} /> Low</span>
-                          ) : (
-                            <span className="badge badge-ok">Healthy</span>
+                      return (
+                        <article key={item.id} className={`item-card ${isOut ? 'is-out' : isLow ? 'is-low' : ''}`}>
+                          <div className="item-card-top">
+                            <div style={{ minWidth: 0 }}>
+                              <h3 className="item-name">{item.name}</h3>
+                              <div className="item-tags">
+                                <span className={`badge ${isPerfumeCategory(item.category) ? 'badge-blue' : isOilCategory(item.category) ? 'badge-gold' : 'badge-neutral'}`}>
+                                  {item.category}
+                                </span>
+                                {item.grade && <span className="badge badge-neutral">{item.grade}</span>}
+                                {isOut ? (
+                                  <span className="badge badge-critical">Out of Stock</span>
+                                ) : isLow ? (
+                                  <span className="badge badge-low"><AlertTriangle size={11} /> Low</span>
+                                ) : (
+                                  <span className="badge badge-ok">Healthy</span>
+                                )}
+                                {daysLeft !== null && (
+                                  <span className={`badge num ${daysLeft <= 10 ? 'badge-low' : 'badge-neutral'}`}>
+                                    ~{daysLeft}d left
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="stock-display">
+                              <div className={`stock-qty num ${isOut ? 'out' : isLow ? 'low' : ''}`}>
+                                {formatQty(stockNum)}<span className="stock-unit">{item.unit}</span>
+                              </div>
+                              <div className="stock-thresh num">Alert &le; {formatQty(item.threshold, item.unit)}</div>
+                            </div>
+                          </div>
+
+                          <div className="stock-meter"><div className={`stock-meter-fill ${isOut ? 'out' : isLow ? 'low' : ''}`} style={{ width: `${pct}%` }} /></div>
+
+                          <div className="item-meta-row">
+                            <span>Cost: <strong className="num">{formatBDT(item.costPerUnit, { decimals: Number.isInteger(Number(item.costPerUnit)) ? 0 : 2 })}</strong> / {item.unit}</span>
+                            <span>Value: <strong className="num">{formatBDT(itemValue)}</strong></span>
+                          </div>
+
+                          {hasRatio && (
+                            <div className="formula-mini-pill">
+                              <span>
+                                Ratio: <strong>{item.formula.oilPct}% oil / {100 - item.formula.oilPct}% other</strong>
+                              </span>
+                              <span className="num" style={{ color: 'var(--text-secondary)' }}>
+                                {formatQty(rawShare, 'ml')} raw + {formatQty(otherShare, 'ml')} other
+                              </span>
+                            </div>
                           )}
-                          {daysLeft !== null && (
-                            <span className={`badge num ${daysLeft <= 10 ? 'badge-low' : 'badge-neutral'}`}>
-                              ~{daysLeft}d left
-                            </span>
+
+                          {isLiquid && isLow && (
+                            <div style={{ fontSize: 11.5, color: 'var(--gold-bright)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <FlaskConical size={12} />
+                              {(activeBatchesByOil.get(item.id) || []).length > 0 ? (
+                                <span>
+                                  Under maceration:{' '}
+                                  <strong>{activeBatchesByOil.get(item.id)[0].name}</strong>{' '}
+                                  ({(() => {
+                                    const b = activeBatchesByOil.get(item.id)[0];
+                                    const dl = daysBetweenISO(today, b.readyDate);
+                                    return b.status === 'Ready' || dl <= 0 ? 'Ready!' : `${dl}d left`;
+                                  })()})
+                                </span>
+                              ) : (
+                                <span>Recommended: Mix a maceration batch in Lab</span>
+                              )}
+                            </div>
                           )}
-                        </div>
-                      </div>
-                      <div className="stock-display">
-                        <div className={`stock-qty num ${isOut ? 'out' : isLow ? 'low' : ''}`}>
-                          {formatQty(stockNum)}<span className="stock-unit">{item.unit}</span>
-                        </div>
-                        <div className="stock-thresh num">Alert &le; {formatQty(item.threshold, item.unit)}</div>
-                      </div>
-                    </div>
 
-                    <div className="stock-meter"><div className={`stock-meter-fill ${isOut ? 'out' : isLow ? 'low' : ''}`} style={{ width: `${pct}%` }} /></div>
-
-                    <div className="item-meta-row">
-                      <span>Cost: <strong className="num">{formatBDT(item.costPerUnit, { decimals: Number.isInteger(Number(item.costPerUnit)) ? 0 : 2 })}</strong> / {item.unit}</span>
-                      <span>Value: <strong className="num">{formatBDT(itemValue)}</strong></span>
-                    </div>
-
-                    {item.category === 'Fragrance Oils' && isLow && (
-                      <div style={{ fontSize: 11.5, color: 'var(--gold-bright)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <FlaskConical size={12} />
-                        {(activeBatchesByOil.get(item.id) || []).length > 0 ? (
-                          <span>
-                            Under maceration:{' '}
-                            <strong>{activeBatchesByOil.get(item.id)[0].name}</strong>{' '}
-                            ({(() => {
-                              const b = activeBatchesByOil.get(item.id)[0];
-                              const dl = daysBetweenISO(today, b.readyDate);
-                              return b.status === 'Ready' || dl <= 0 ? 'Ready!' : `${dl}d left`;
-                            })()})
-                          </span>
-                        ) : (
-                          <span>Recommended: Mix a maceration batch in Lab</span>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="item-actions">
-                      <button type="button" className="btn btn-gold-outline btn-xs" onClick={() => onRestockInventory(item)}>
-                        <PackagePlus size={13} /> {t(lang, 'restock')}
-                      </button>
-                      {item.category === 'Fragrance Oils' && isLow && onMixOilInLab && (
-                        <button type="button" className="btn btn-emerald btn-xs" onClick={() => onMixOilInLab(item.id)}>
-                          <FlaskConical size={12} /> Macerate
-                        </button>
-                      )}
-                      <button type="button" className="btn btn-secondary btn-xs" onClick={() => onAdjustInventory(item)}>
-                        <SlidersHorizontal size={12} /> {t(lang, 'adjust')}
-                      </button>
-                      <span className="spacer" />
-                      <button type="button" className="icon-btn" style={{ width: 30, height: 30 }} onClick={() => onEditInventory(item)} aria-label="Edit item">
-                        <Pencil size={13} />
-                      </button>
-                      <button type="button" className="icon-btn" style={{ width: 30, height: 30, color: '#ef8a8a' }} onClick={() => onDeleteInventory(item)} aria-label="Delete item">
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
+                          <div className="item-actions">
+                            <button type="button" className="btn btn-gold-outline btn-xs" onClick={() => onRestockInventory(item)}>
+                              <PackagePlus size={13} /> {t(lang, 'restock')}
+                            </button>
+                            {isLiquid && isLow && onMixOilInLab && (
+                              <button type="button" className="btn btn-emerald btn-xs" onClick={() => onMixOilInLab(item.id)}>
+                                <FlaskConical size={12} /> Macerate
+                              </button>
+                            )}
+                            <button type="button" className="btn btn-secondary btn-xs" onClick={() => onAdjustInventory(item)}>
+                              <SlidersHorizontal size={12} /> {t(lang, 'adjust')}
+                            </button>
+                            <span className="spacer" />
+                            <button type="button" className="icon-btn" style={{ width: 30, height: 30 }} onClick={() => onEditInventory(item)} aria-label="Edit item">
+                              <Pencil size={13} />
+                            </button>
+                            <button type="button" className="icon-btn" style={{ width: 30, height: 30, color: '#ef8a8a' }} onClick={() => onDeleteInventory(item)} aria-label="Delete item">
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </>
@@ -345,7 +397,11 @@ export function InventoryView({
               const unitCost = getEffectiveUnitCost(product, inventoryMap, productsMap);
               const profit = product.sellingPrice - unitCost;
               const margin = product.sellingPrice > 0 ? Math.round((profit / product.sellingPrice) * 100) : 0;
-              const flat = expandProductBom(product, productsMap, 1);
+              const flat = expandProductBom(product, productsMap, 1, 0, { inventoryMap });
+              const baseVol = getProductBaseVolumeMl(product, inventoryMap);
+              const formulaInfo = product.formula?.enabled
+                ? computeFormulaBreakdown(product.formula, baseVol || 30, inventoryMap)
+                : null;
 
               let maxBuild = flat.size > 0 ? Infinity : null;
               if (maxBuild !== null) {
@@ -366,6 +422,8 @@ export function InventoryView({
                       </h3>
                       <div className="item-tags">
                         {product.type === 'bundle' && <span className="badge badge-gold">Bundle</span>}
+                        {product.productKind === 'attar' && <span className="badge badge-gold">Attar</span>}
+                        {product.productKind === 'perfume' && <span className="badge badge-blue">Perfume</span>}
                         {product.family && <span className="badge badge-neutral">{product.family}</span>}
                         {Number(product.readyStock) > 0 && (
                           <span className="badge badge-blue num">{product.readyStock} ready</span>
@@ -382,7 +440,7 @@ export function InventoryView({
 
                   <div className="price-strip">
                     <div className="price-cell">
-                      <span className="price-cell-label">Retail</span>
+                      <span className="price-cell-label">Price</span>
                       <span className="price-cell-val num">{formatBDT(product.sellingPrice)}</span>
                     </div>
                     <div className="price-cell">
@@ -395,10 +453,14 @@ export function InventoryView({
                     </div>
                   </div>
 
-                  {product.wholesalePrice > 0 && (
-                    <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                      Wholesale: <strong className="num" style={{ color: 'var(--gold-bright)' }}>{formatBDT(product.wholesalePrice)}</strong>
-                      {product.longevity ? ` · Longevity: ${product.longevity}` : ''}
+                  {formulaInfo && (
+                    <div className="formula-mini-pill">
+                      <span>
+                        <strong>{formulaInfo.oilPct}% oil</strong> / {formulaInfo.otherTotalPct}% other
+                      </span>
+                      <span className="num" style={{ color: 'var(--gold-bright)' }}>
+                        {formatBDT(formulaInfo.liquidCostPerMl, { decimals: 2 })}/ml
+                      </span>
                     </div>
                   )}
 

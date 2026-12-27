@@ -886,3 +886,72 @@ body {
   }
 }
 
+/* ==========================================================================
+   Separated Inventory Groups, Formula Pills & Custom ml Order Selector (v3.2)
+   ========================================================================== */
+.inv-group-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--gold);
+  padding: 0 2px 8px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.formula-mini-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: var(--gold-soft);
+  border: 1px solid rgba(214, 179, 126, 0.22);
+  color: var(--text-primary);
+}
+.formula-other-row {
+  display: grid;
+  grid-template-columns: 1fr 64px 72px 32px;
+  gap: 6px;
+  align-items: center;
+}
+.order-ml-box {
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 9px 10px;
+}
+.order-ml-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.order-ml-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.ml-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+@media (max-width: 480px) {
+  .formula-other-row {
+    grid-template-columns: 1fr 56px 64px 30px;
+  }
+}
+
+

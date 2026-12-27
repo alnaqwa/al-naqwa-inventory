@@ -1,4 +1,4 @@
-import { getOrderItems, isOrderActive } from './constants.js';
+import { getOrderItems, isFragranceLiquidCategory, isOrderActive } from './constants.js';
 
 export const normPhone = (p) => String(p || '').replace(/\D/g, '');
 
@@ -38,11 +38,11 @@ export function detectProductSpec(product, inventoryMap = new Map()) {
           }
         }
       }
-      // Fallback to fragrance oil ml amount in BOM
+      // Fallback to fragrance oil/perfume ml amount in BOM
       if (volumeMl <= 0) {
         const oilLine = product.bom.find((line) => {
           const inv = inventoryMap.get(line.itemId);
-          return inv && inv.category === 'Fragrance Oils';
+          return inv && isFragranceLiquidCategory(inv.category);
         });
         if (oilLine) volumeMl = Number(oilLine.quantity) || 0;
       }
@@ -94,10 +94,12 @@ function expandLineToUnits(line, productsMap, inventoryMap, multiplier = 1, dept
   // Use product record if found, else fallback to line snapshot (keeps historical orders accurate even if product deleted)
   const target = product || { name: line.productName || '', productKind: line.productKind, volumeMl: line.volumeMl, bom: [] };
   const spec = detectProductSpec(target, inventoryMap);
+  // Respect custom ordered ml on the order line when specified (e.g., 15ml ordered from a 30ml perfume product)
+  const finalVolumeMl = Number(line.volumeMl) > 0 ? Number(line.volumeMl) : spec.volumeMl;
   units.push({
     name: product?.name || line.productName || 'Product',
-    kind: spec.kind,
-    volumeMl: spec.volumeMl,
+    kind: line.productKind && line.productKind !== 'bundle' ? line.productKind : spec.kind,
+    volumeMl: finalVolumeMl,
     quantity: qty,
   });
   return units;

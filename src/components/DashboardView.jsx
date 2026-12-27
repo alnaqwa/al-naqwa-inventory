@@ -28,6 +28,7 @@ import {
   getMonthKey,
   getOrderItems,
   getTodayISO,
+  isFragranceLiquidCategory,
   isItemLowStock,
   isItemOutOfStock,
   isOrderActive,
@@ -235,7 +236,7 @@ export function DashboardView({
             {lowStockItems.slice(0, 5).map((item) => {
               const out = isItemOutOfStock(item);
               const dl = daysLeftMap.get(item.id);
-              const isOil = item.category === 'Fragrance Oils';
+              const isOil = isFragranceLiquidCategory(item.category);
               const activeBatch = isOil ? activeBatchByOil.get(item.id) : null;
               const batchDays = activeBatch ? daysBetweenISO(today, activeBatch.readyDate) : null;
 
