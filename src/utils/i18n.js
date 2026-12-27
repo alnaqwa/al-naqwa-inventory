@@ -29,6 +29,8 @@ const DICT = {
     monthly_goal: 'Monthly Profit Goal',
     low_stock_panel: 'Low Stock / Restock Needed',
     maceration_ready: 'Maceration Ready to Bottle',
+    under_maceration: 'Under Maceration',
+    gifts_personal: 'Gifts & Personal',
     backup_reminder: 'Backup Reminder',
     recent_orders: 'Recent Orders',
     top_seller: 'Top Seller This Month',
