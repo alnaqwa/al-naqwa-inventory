@@ -285,10 +285,34 @@ export function InventoryView({
                       <span>Value: <strong className="num">{formatBDT(itemValue)}</strong></span>
                     </div>
 
+                    {item.category === 'Fragrance Oils' && isLow && (
+                      <div style={{ fontSize: 11.5, color: 'var(--gold-bright)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <FlaskConical size={12} />
+                        {(activeBatchesByOil.get(item.id) || []).length > 0 ? (
+                          <span>
+                            Under maceration:{' '}
+                            <strong>{activeBatchesByOil.get(item.id)[0].name}</strong>{' '}
+                            ({(() => {
+                              const b = activeBatchesByOil.get(item.id)[0];
+                              const dl = daysBetweenISO(today, b.readyDate);
+                              return b.status === 'Ready' || dl <= 0 ? 'Ready!' : `${dl}d left`;
+                            })()})
+                          </span>
+                        ) : (
+                          <span>Recommended: Mix a maceration batch in Lab</span>
+                        )}
+                      </div>
+                    )}
+
                     <div className="item-actions">
                       <button type="button" className="btn btn-gold-outline btn-xs" onClick={() => onRestockInventory(item)}>
                         <PackagePlus size={13} /> {t(lang, 'restock')}
                       </button>
+                      {item.category === 'Fragrance Oils' && isLow && onMixOilInLab && (
+                        <button type="button" className="btn btn-emerald btn-xs" onClick={() => onMixOilInLab(item.id)}>
+                          <FlaskConical size={12} /> Macerate
+                        </button>
+                      )}
                       <button type="button" className="btn btn-secondary btn-xs" onClick={() => onAdjustInventory(item)}>
                         <SlidersHorizontal size={12} /> {t(lang, 'adjust')}
                       </button>
