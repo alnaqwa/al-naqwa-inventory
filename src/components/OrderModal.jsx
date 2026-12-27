@@ -171,10 +171,39 @@ export function OrderModal({
     return basePrice;
   };
 
+  const getCleanFragranceBase = (name) =>
+    String(name || '')
+      .replace(/\s*\d+(\.\d+)?\s*ml\b/i, '')
+      .replace(/\s*(attar|perfume|edp|edt|extrait|roll[\s-]?on)\b/gi, '')
+      .trim()
+      .toLowerCase();
+
   const selectLineOrderType = (idx, nextType) => {
     const line = lines[idx];
     const p = productsMap.get(line?.productId);
     const nextMl = nextType === 'perfume' ? 30 : 6;
+
+    // Auto-switch to matching sibling product (e.g. Baccarat Rouge 6ml Attar <-> Baccarat Rouge 30ml Perfume)
+    if (p) {
+      const base = getCleanFragranceBase(p.name);
+      const sibling = products.find((cand) => {
+        if (cand.type !== 'single' || cand.id === p.id) return false;
+        const candSpec = detectProductSpec(cand, inventoryMap);
+        return candSpec.kind === nextType && getCleanFragranceBase(cand.name) === base;
+      });
+      if (sibling) {
+        const sibMl = getProductBaseVolumeMl(sibling, inventoryMap) || nextMl;
+        updateLine(idx, {
+          productId: sibling.id,
+          orderType: nextType,
+          volumeMl: String(sibMl),
+          unitPrice: line.isLoyaltyFree ? 0 : Number(sibling.sellingPrice) || 0,
+          deductFrom: 'raw',
+        });
+        return;
+      }
+    }
+
     const patch = { orderType: nextType, volumeMl: String(nextMl) };
     if (p && !line.isLoyaltyFree) {
       patch.unitPrice = computeScaledPrice(p, nextMl);
