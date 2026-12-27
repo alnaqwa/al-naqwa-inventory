@@ -36,7 +36,9 @@ import { t } from './utils/i18n';
 import {
   requestNotificationPermission,
   sendLowStockNotification,
+  sendLoyaltyEligibleNotification,
 } from './utils/notifications';
+import { getCustomerLoyaltyState } from './utils/loyalty';
 import { exportExpensesCSV, exportInventoryCSV, exportOrdersCSV } from './utils/csv';
 import { generateMonthlyBalanceSheetPDF } from './utils/pdfReport';
 import { DashboardView } from './components/DashboardView';
@@ -400,19 +402,26 @@ export default function App() {
     pushToast(`Removed ${s.name}`, 'info');
   }, [pushToast]);
 
-  // Customers & Loyalty Cards
+  // Customers & Pioneer Cards
   const handleSaveCustomer = useCallback((data) => {
+    const normalized = {
+      ...data,
+      hasLoyaltyCard: Boolean(data.hasLoyaltyCard || data.isPioneer),
+      isPioneer: Boolean(data.isPioneer || data.hasLoyaltyCard),
+      startingStamps: Math.max(0, Math.round(Number(data.startingStamps) || 0)),
+      isDemo: false,
+    };
     if (data.id) {
-      setCustomers((prev) => prev.map((c) => (c.id === data.id ? { ...c, ...data, isDemo: false } : c)));
-      pushToast('Customer updated', 'success');
+      setCustomers((prev) => prev.map((c) => (c.id === data.id ? { ...c, ...normalized } : c)));
+      pushToast(normalized.hasLoyaltyCard ? 'Pioneer member updated' : 'Customer updated', 'success');
     } else {
       const existingByPhone = customers.find((c) => normPhone(c.phone) && normPhone(c.phone) === normPhone(data.phone));
       if (existingByPhone) {
-        setCustomers((prev) => prev.map((c) => (c.id === existingByPhone.id ? { ...c, ...data, id: existingByPhone.id, isDemo: false } : c)));
+        setCustomers((prev) => prev.map((c) => (c.id === existingByPhone.id ? { ...c, ...normalized, id: existingByPhone.id } : c)));
       } else {
-        setCustomers((prev) => [...prev, { ...data, id: generateId('cust'), isDemo: false }]);
+        setCustomers((prev) => [...prev, { ...normalized, id: generateId('cust'), joinedDate: getTodayISO() }]);
       }
-      pushToast('Loyalty customer saved', 'success');
+      pushToast(normalized.hasLoyaltyCard ? 'Pioneer card member saved' : 'Customer saved', 'success');
     }
   }, [customers, pushToast]);
 
@@ -431,7 +440,7 @@ export default function App() {
     });
   }, [expenses, pushToast]);
 
-  // Orders CRUD + Loyalty redemption + Auto BOM & Ready Stock restoration
+  // Orders CRUD + Pioneer replay notifications + Auto BOM & Ready Stock restoration
   const handleSaveOrder = useCallback((payload) => {
     const nowIso = new Date().toISOString();
     const prevOrder = payload.id ? orders.find((o) => o.id === payload.id) : null;
@@ -457,32 +466,76 @@ export default function App() {
     setInventory(nextInv);
     setProducts(nextProds);
 
-    // 3. Adjust customer's loyalty rewardsRedeemed counter
-    const deltaRedeemed = (Number(payload.redeemedRewardsCount) || 0) - (Number(prevOrder?.redeemedRewardsCount) || 0);
-    if (deltaRedeemed !== 0 && normPhone(payload.phone)) {
-      setCustomers((prev) =>
-        prev.map((c) =>
-          normPhone(c.phone) === normPhone(payload.phone)
-            ? { ...c, rewardsRedeemed: Math.max(0, (Number(c.rewardsRedeemed) || 0) + deltaRedeemed) }
-            : c
-        )
-      );
-    }
+    // 3. Build next orders list so Pioneer replay can compare exact before vs after
+    const savedOrder = prevOrder
+      ? { ...prevOrder, ...payload, isDemo: false, updatedAt: nowIso }
+      : { ...payload, id: generateId('ord'), isDemo: false, createdAt: nowIso };
+    const nextOrders = prevOrder
+      ? orders.map((o) => (o.id === prevOrder.id ? savedOrder : o))
+      : [savedOrder, ...orders];
 
-    // 4. Save order
+    const loyaltyReq = Math.max(1, Number(meta.loyaltyOrdersRequired) || 5);
+    const loyaltyBefore = getCustomerLoyaltyState({
+      phone: payload.phone,
+      name: payload.customerName,
+      customers,
+      orders,
+      products: nextProds,
+      inventory: nextInv,
+      loyaltyOrdersRequired: loyaltyReq,
+    });
+    const loyaltyAfter = getCustomerLoyaltyState({
+      phone: payload.phone,
+      name: payload.customerName,
+      customers,
+      orders: nextOrders,
+      products: nextProds,
+      inventory: nextInv,
+      loyaltyOrdersRequired: loyaltyReq,
+    });
+
+    setOrders(nextOrders);
+    setOrderModal({ open: false, order: null, defaultProductId: null });
+
     if (prevOrder) {
-      setOrders((prev) => prev.map((o) => (o.id === prevOrder.id ? { ...o, ...payload, isDemo: false, updatedAt: nowIso } : o)));
-      pushToast('Order updated & inventory recalculated', 'success');
+      pushToast('Order updated · stock & Pioneer card recalculated', 'success');
     } else {
-      const newOrder = { ...payload, id: generateId('ord'), isDemo: false, createdAt: nowIso };
-      setOrders((prev) => [newOrder, ...prev]);
       pushToast(
-        payload.stockApplied ? `Order logged (${payload.items.length} item${payload.items.length > 1 ? 's' : ''}) · Stock updated` : `Order saved as ${payload.status}`,
+        payload.stockApplied
+          ? `Order logged (${payload.items.length} item${payload.items.length > 1 ? 's' : ''}) · Stock updated`
+          : `Order saved as ${payload.status}`,
         'success'
       );
     }
 
-    setOrderModal({ open: false, order: null, defaultProductId: null });
+    // 4. Pioneer reward notifications & audit alerts
+    if (loyaltyAfter) {
+      if (loyaltyAfter.hasLoyaltyCard && loyaltyAfter.eligibleRewards > (loyaltyBefore?.eligibleRewards || 0)) {
+        const cardTxt = loyaltyAfter.cardNumber ? ` (${loyaltyAfter.cardNumber})` : '';
+        pushToast(
+          `Pioneer Reward Unlocked! ${loyaltyAfter.name}${cardTxt} is now eligible for ${loyaltyAfter.eligibleRewards} FREE perfume/attar!`,
+          'success'
+        );
+        sendLoyaltyEligibleNotification(
+          loyaltyAfter.name,
+          loyaltyAfter.cardNumber,
+          loyaltyAfter.eligibleRewards,
+          loyaltyAfter.currentStamps
+        );
+      } else if (payload.redeemedRewardsCount > 0) {
+        if (payload.loyaltyRedemptionValid === false) {
+          pushToast(
+            `Free gift recorded without enough qualifying stamps — flagged in ${loyaltyAfter.name}'s account`,
+            'warning'
+          );
+        } else {
+          pushToast(
+            `Free gift redeemed for ${loyaltyAfter.name} · Pioneer goal reset (${loyaltyAfter.currentStamps}/${loyaltyReq})`,
+            'info'
+          );
+        }
+      }
+    }
 
     // 5. Low-stock alert trigger
     if (payload.stockApplied) {
@@ -495,7 +548,7 @@ export default function App() {
         sendLowStockNotification(triggered);
       }
     }
-  }, [inventory, products, orders, applyOrderStock, pushToast]);
+  }, [inventory, products, orders, customers, meta.loyaltyOrdersRequired, applyOrderStock, pushToast]);
 
   const handleChangeOrderStatus = useCallback((order, nextStatus) => {
     const wasInactive = STOCK_INACTIVE_STATUSES.includes(order.status || 'Delivered');
@@ -507,49 +560,52 @@ export default function App() {
       setInventory(restored.nextInv);
       setProducts(restored.nextProd);
       nextStockApplied = false;
-      pushToast(`Marked ${nextStatus} — stock restored`, 'info');
+      pushToast(`Marked ${nextStatus} — stock & Pioneer card reverted`, 'info');
     } else if (wasInactive && !nowInactive && !order.stockApplied && (order.deductions?.length || order.readyDeductions?.length)) {
       const deducted = applyOrderStock(inventory, products, order.deductions, order.readyDeductions, -1);
       setInventory(deducted.nextInv);
       setProducts(deducted.nextProd);
       nextStockApplied = true;
       pushToast(`Reopened as ${nextStatus} — stock re-deducted`, 'success');
+    } else if (!wasInactive && nowInactive) {
+      pushToast(`Marked ${nextStatus} — Pioneer card reverted`, 'info');
     } else {
       pushToast(`Order status → ${nextStatus}`, 'success');
     }
 
-    setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, status: nextStatus, stockApplied: nextStockApplied } : o)));
-  }, [inventory, products, applyOrderStock, pushToast]);
+    const nextOrders = orders.map((o) => (o.id === order.id ? { ...o, status: nextStatus, stockApplied: nextStockApplied } : o));
+    setOrders(nextOrders);
+
+    // Notify if reopening an order makes a Pioneer member eligible again
+    if (wasInactive && !nowInactive) {
+      const loyaltyReq = Math.max(1, Number(meta.loyaltyOrdersRequired) || 5);
+      const before = getCustomerLoyaltyState({ phone: order.phone, name: order.customerName, customers, orders, products, inventory, loyaltyOrdersRequired: loyaltyReq });
+      const after = getCustomerLoyaltyState({ phone: order.phone, name: order.customerName, customers, orders: nextOrders, products, inventory, loyaltyOrdersRequired: loyaltyReq });
+      if (after?.hasLoyaltyCard && after.eligibleRewards > (before?.eligibleRewards || 0)) {
+        pushToast(`Pioneer Reward Unlocked! ${after.name} is eligible for a FREE perfume/attar!`, 'success');
+        sendLoyaltyEligibleNotification(after.name, after.cardNumber, after.eligibleRewards, after.currentStamps);
+      }
+    }
+  }, [inventory, products, orders, customers, meta.loyaltyOrdersRequired, applyOrderStock, pushToast]);
 
   const handleDeleteOrder = useCallback((order) => {
     const prevOrders = [...orders];
     const prevInv = [...inventory];
     const prevProds = [...products];
-    const prevCusts = [...customers];
 
     if (order.stockApplied) {
       const restored = applyOrderStock(inventory, products, order.deductions, order.readyDeductions, +1);
       setInventory(restored.nextInv);
       setProducts(restored.nextProd);
     }
-    if (order.redeemedRewardsCount > 0 && normPhone(order.phone)) {
-      setCustomers((prev) =>
-        prev.map((c) =>
-          normPhone(c.phone) === normPhone(order.phone)
-            ? { ...c, rewardsRedeemed: Math.max(0, (Number(c.rewardsRedeemed) || 0) - order.redeemedRewardsCount) }
-            : c
-        )
-      );
-    }
     setOrders((prev) => prev.filter((o) => o.id !== order.id));
-    pushToast(order.stockApplied ? 'Order deleted & stock restored' : 'Order deleted', 'info', () => {
+    pushToast(order.stockApplied ? 'Order deleted · stock & Pioneer card reverted' : 'Order deleted · Pioneer card reverted', 'info', () => {
       setOrders(prevOrders);
       setInventory(prevInv);
       setProducts(prevProds);
-      setCustomers(prevCusts);
       pushToast('Order restored', 'info');
     });
-  }, [orders, inventory, products, customers, applyOrderStock, pushToast]);
+  }, [orders, inventory, products, applyOrderStock, pushToast]);
 
   // Gifts & Personal Use handlers (auto-deduct & restore with 5s Undo)
   const handleAddPersonalUse = useCallback((payload) => {
@@ -861,6 +917,7 @@ export default function App() {
           <DashboardView
             lang={lang}
             inventory={inventory}
+            products={products}
             orders={orders}
             expenses={expenses}
             batches={batches}
@@ -955,9 +1012,11 @@ export default function App() {
             orders={orders}
             expenses={expenses}
             inventory={inventory}
+            products={products}
             customers={customers}
             personalUses={personalUses}
             batches={batches}
+            loyaltyOrdersRequired={meta.loyaltyOrdersRequired}
             onToast={pushToast}
           />
         )}
@@ -987,7 +1046,7 @@ export default function App() {
           </button>
         </div>
         <div className="sidebar-foot">
-          <span style={{ color: 'var(--gold)', fontWeight: 600 }}>v3.0 · Offline-Ready</span>
+          <span style={{ color: 'var(--gold)', fontWeight: 600 }}>v3.1 · Offline-Ready</span>
           <span>IndexedDB · BDT ৳</span>
         </div>
       </nav>

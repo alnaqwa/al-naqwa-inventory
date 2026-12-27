@@ -33,12 +33,12 @@ import {
   isOrderActive,
 } from '../utils/constants';
 import { t } from '../utils/i18n';
-
-const normPhone = (p) => String(p || '').replace(/\D/g, '');
+import { buildCustomerDirectory } from '../utils/loyalty';
 
 export function DashboardView({
   lang = 'en',
   inventory,
+  products = [],
   orders,
   expenses,
   batches,
@@ -84,23 +84,17 @@ export function DashboardView({
     return map;
   }, [activeMacerationBatches]);
 
-  const eligibleLoyalty = useMemo(() => {
-    const req = Math.max(1, Number(meta.loyaltyOrdersRequired) || 5);
-    const counts = new Map();
-    for (const o of orders) {
-      if (!isOrderActive(o)) continue;
-      const k = normPhone(o.phone);
-      if (k) counts.set(k, (counts.get(k) || 0) + 1);
-    }
-    return customers
-      .filter((c) => c.hasLoyaltyCard)
-      .map((c) => {
-        const orderCount = counts.get(normPhone(c.phone)) || 0;
-        const eligible = Math.max(0, Math.floor(orderCount / req) - (Number(c.rewardsRedeemed) || 0));
-        return { ...c, eligible };
-      })
-      .filter((c) => c.eligible > 0);
-  }, [customers, orders, meta.loyaltyOrdersRequired]);
+  const eligibleLoyalty = useMemo(
+    () =>
+      buildCustomerDirectory({
+        customers,
+        orders,
+        products,
+        inventory,
+        loyaltyOrdersRequired: meta.loyaltyOrdersRequired,
+      }).filter((c) => c.hasLoyaltyCard && c.isEligible),
+    [customers, orders, products, inventory, meta.loyaltyOrdersRequired]
+  );
 
   const backupOverdue = useMemo(() => {
     if (hasDemoData && !meta.lastBackupAt) return false;
@@ -218,7 +212,7 @@ export function DashboardView({
           <div className="demo-banner-text" style={{ color: 'var(--slate-blue-text)' }}>
             <Gift size={15} style={{ flexShrink: 0 }} />
             <span>
-              <strong>{eligibleLoyalty.length} Loyalty Card{eligibleLoyalty.length > 1 ? 's' : ''}</strong> eligible for a FREE perfume/attar:{' '}
+              <strong>{eligibleLoyalty.length} Pioneer Member{eligibleLoyalty.length > 1 ? 's' : ''}</strong> eligible for a FREE perfume/attar:{' '}
               {eligibleLoyalty.map((c) => c.name).join(', ')}
             </span>
           </div>

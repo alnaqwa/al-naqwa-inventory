@@ -43,9 +43,11 @@ export function AnalyticsView({
   orders,
   expenses,
   inventory,
+  products = [],
   customers,
   personalUses = [],
   batches = [],
+  loyaltyOrdersRequired = 5,
   onToast,
 }) {
   const [rangeMonths, setRangeMonths] = useState(6);
@@ -198,7 +200,7 @@ export function AnalyticsView({
       { label: 'Operating Expenses (Ads, Misc)', amount: expTotal },
       { label: 'Gifts & Personal Use', amount: personalTotal },
       { label: 'Experimental / Lab R&D Batches', amount: labTotal },
-      { label: 'Loyalty Free Gifts (in COGS)', amount: loyaltyTotal },
+      { label: 'Pioneer Free Gifts (in COGS)', amount: loyaltyTotal },
     ];
   }, [expenses, personalUses, batches, orders, leaderFilter]);
 
@@ -210,9 +212,11 @@ export function AnalyticsView({
         orders,
         expenses,
         inventory,
+        products,
         customers,
         personalUses,
         batches,
+        loyaltyOrdersRequired,
       });
       onToast?.(`Downloaded ${filename}`, 'success');
     } catch (err) {

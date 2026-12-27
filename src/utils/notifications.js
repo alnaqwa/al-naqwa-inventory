@@ -81,3 +81,47 @@ export async function sendLowStockNotification(items, { forceTest = false } = {}
     return false;
   }
 }
+
+export async function sendLoyaltyEligibleNotification(customerName, cardNumber, eligibleCount = 1, stamps = 5) {
+  if (!isNotificationSupported() || Notification.permission !== 'granted') {
+    return false;
+  }
+
+  const cardLabel = cardNumber ? ` (${cardNumber})` : '';
+  const title = `Pioneer Reward Unlocked — ${customerName}!`;
+  const body = `${customerName}${cardLabel} reached ${stamps} qualifying stamps and is eligible for ${eligibleCount} FREE perfume/attar.`;
+  const tag = `al-naqwa-pioneer-${customerName.replace(/\s+/g, '-').toLowerCase()}`;
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.ready;
+      if (reg && reg.showNotification) {
+        await reg.showNotification(title, {
+          body,
+          tag,
+          icon: './icons/icon-192.png?v=2',
+          badge: './icons/favicon-64.png?v=2',
+          vibrate: [120, 60, 120],
+          renotify: true,
+        });
+        return true;
+      }
+      if (reg && reg.active) {
+        reg.active.postMessage({
+          type: 'SHOW_NOTIFICATION',
+          payload: { title, body, tag },
+        });
+        return true;
+      }
+    }
+    new Notification(title, {
+      body,
+      tag,
+      icon: './icons/icon-192.png?v=2',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+

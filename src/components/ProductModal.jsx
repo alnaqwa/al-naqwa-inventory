@@ -45,6 +45,8 @@ export function ProductModal({
   const [topNotes, setTopNotes] = useState(product?.topNotes || '');
   const [middleNotes, setMiddleNotes] = useState(product?.middleNotes || '');
   const [baseNotes, setBaseNotes] = useState(product?.baseNotes || '');
+  const [productKind, setProductKind] = useState(product?.productKind || '');
+  const [volumeMl, setVolumeMl] = useState(product?.volumeMl ? String(product.volumeMl) : '');
   const [error, setError] = useState('');
 
   const inventoryMap = useMemo(() => new Map(inventory.map((i) => [i.id, i])), [inventory]);
@@ -132,6 +134,8 @@ export function ProductModal({
       topNotes: topNotes.trim(),
       middleNotes: middleNotes.trim(),
       baseNotes: baseNotes.trim(),
+      productKind: type === 'single' ? productKind : '',
+      volumeMl: type === 'single' ? Math.max(0, Number(volumeMl) || 0) : 0,
     });
   };
 
@@ -180,6 +184,37 @@ export function ProductModal({
             required
           />
         </div>
+
+        {type === 'single' && (
+          <div className="form-grid-2">
+            <div className="field">
+              <label className="field-label" htmlFor="prod-kind">
+                Pioneer Category <span className="field-hint">auto if blank</span>
+              </label>
+              <select id="prod-kind" value={productKind} onChange={(e) => setProductKind(e.target.value)}>
+                <option value="">Auto-detect from name</option>
+                <option value="attar">Attar / Roll-On (6ml+ counts)</option>
+                <option value="perfume">Perfume / Spray (30ml+ counts)</option>
+                <option value="other">Other (doesn&apos;t count)</option>
+              </select>
+            </div>
+            <div className="field">
+              <label className="field-label" htmlFor="prod-vol">
+                Size (ml) <span className="field-hint">for stamp rule</span>
+              </label>
+              <input
+                id="prod-vol"
+                className="input num"
+                type="number"
+                step="any"
+                min="0"
+                placeholder="e.g. 3, 6, 15, 30, 50"
+                value={volumeMl}
+                onChange={(e) => setVolumeMl(e.target.value)}
+              />
+            </div>
+          </div>
+        )}
 
         <div className="form-grid-3">
           <div className="field">

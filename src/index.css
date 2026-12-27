@@ -739,3 +739,139 @@ a { color: inherit; text-decoration: none; }
   .form-grid-2, .form-grid-3, .settings-btn-row, .settings-btn-row-3, .theme-grid { grid-template-columns: 1fr; }
   .kpi-value { font-size: 19px; }
 }
+
+/* ==========================================================================
+   Pioneer Loyalty Card, Stamp Ledger & Clean Comfort Polish (v3.1)
+   ========================================================================== */
+.pioneer-summary-strip {
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.pioneer-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pioneer-rule-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  background: var(--gold-soft);
+  border: 1px solid rgba(214, 179, 126, 0.22);
+  border-radius: var(--radius-sm);
+  padding: 10px 13px;
+  margin-bottom: 14px;
+}
+.pioneer-card.is-eligible {
+  border-color: var(--border-gold);
+  background: var(--surface-highlight);
+}
+.pioneer-stamp-box {
+  background: var(--hover-tint);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+.stamp-slots {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.stamp-slot {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--bg-input);
+  border: 1.5px dashed var(--border-strong);
+  transition: transform var(--transition-fast), background var(--transition-fast);
+}
+.stamp-slot.filled {
+  color: var(--gold-btn-ink);
+  background: var(--gold-btn-bg);
+  border: 1.5px solid transparent;
+  box-shadow: 0 2px 8px rgba(214, 179, 126, 0.22);
+}
+.stamp-slot.filled.ready {
+  box-shadow: 0 0 0 2px var(--gold-soft-strong), 0 3px 10px rgba(214, 179, 126, 0.3);
+}
+.stamp-ledger {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.stamp-ledger-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--hover-tint);
+  border: 1px solid var(--border-subtle);
+}
+.stamp-ledger-row.inactive {
+  opacity: 0.65;
+}
+
+/* Global Clean & Comfortable Refinements */
+body {
+  font-size: 14.25px;
+  line-height: 1.55;
+}
+.surface-card,
+.kpi-card,
+.item-card,
+.order-row {
+  border-radius: 18px;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast), transform var(--transition-fast);
+}
+.item-card {
+  gap: 13px;
+  padding: 16px;
+}
+.order-row {
+  padding: 15px 16px;
+  gap: 11px;
+}
+.surface-card {
+  padding: 18px;
+}
+.item-grid {
+  gap: 14px;
+}
+.order-list {
+  gap: 12px;
+}
+.kpi-grid {
+  gap: 13px;
+}
+.btn {
+  border-radius: 12px;
+}
+.chip {
+  border-radius: 999px;
+  padding: 0 13px;
+}
+@media (max-width: 520px) {
+  .pioneer-summary-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+

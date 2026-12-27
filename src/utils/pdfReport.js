@@ -7,6 +7,8 @@ import {
   isOrderActive,
 } from './constants';
 
+import { buildCustomerDirectory } from './loyalty';
+
 function pdfMoney(val) {
   const num = Number(val) || 0;
   const abs = Math.abs(Math.round(num));
@@ -35,9 +37,11 @@ export async function generateMonthlyBalanceSheetPDF({
   orders,
   expenses,
   inventory,
+  products = [],
   customers = [],
   personalUses = [],
   batches = [],
+  loyaltyOrdersRequired = 5,
 }) {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth();
@@ -179,9 +183,10 @@ export async function generateMonthlyBalanceSheetPDF({
   // Executive KPI row (4 boxes)
   const boxGap = 10;
   const boxW = (contentW - boxGap * 3) / 4;
+  const totalOtherCosts = totalExpenses + totalPersonalCost + totalLabRDCost;
   const kpis = [
     { label: 'TOTAL REVENUE', value: pdfMoney(totals.revenue), sub: `${totals.orders} active orders`, color: ink },
-    { label: 'COGS + EXPENSES', value: pdfMoney(totals.cogs + totalExpenses), sub: `Exp: ${pdfMoney(totalExpenses)}`, color: ink },
+    { label: 'ALL COSTS', value: pdfMoney(totals.cogs + totalOtherCosts), sub: `Exp/Gifts/Lab: ${pdfMoney(totalOtherCosts)}`, color: ink },
     {
       label: 'TRUE NET PROFIT',
       value: pdfMoney(trueNetProfit),
@@ -223,9 +228,11 @@ export async function generateMonthlyBalanceSheetPDF({
     ['Plus: Delivery Charges Collected', pdfMoney(totals.delivery), ink, false],
     ['Total Revenue', pdfMoney(totals.revenue), ink, true],
     ['Less: Product & Packaging Cost (COGS)', `-${pdfMoney(totals.cogs)}`, muted, false],
-    ['   (incl. Loyalty Free Gift Cost)', pdfMoney(totals.loyaltyCost), muted, false],
+    ['   (incl. Pioneer Free Gift Cost)', pdfMoney(totals.loyaltyCost), muted, false],
     ['Gross Profit', pdfMoney(grossProfit), grossProfit >= 0 ? green : red, true],
     ['Less: Operating Expenses (Ads, Misc)', `-${pdfMoney(totalExpenses)}`, muted, false],
+    ['Less: Gifts & Personal Use Cost', `-${pdfMoney(totalPersonalCost)}`, muted, false],
+    ['Less: Experimental / Lab R&D Cost', `-${pdfMoney(totalLabRDCost)}`, muted, false],
     ['TRUE NET PROFIT (TAKE-HOME)', pdfMoney(trueNetProfit), trueNetProfit >= 0 ? green : red, true],
     ['Pending COD / Customer Due Balance', pdfMoney(totals.due), gold, false],
     ['Cancelled / Returned Orders (Restocked)', `${cancelledOrders.length} orders`, muted, false],
@@ -469,19 +476,61 @@ export async function generateMonthlyBalanceSheetPDF({
     y += 14;
   }
 
-  // Loyalty summary note
-  const cardHolders = customers.filter((c) => c.hasLoyaltyCard).length;
-  if (cardHolders > 0) {
-    ensureSpace(26);
-    y += 6;
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(8.5);
+  // Pioneer Loyalty Members & Repeat Customers Audit
+  const customerDir = buildCustomerDirectory({
+    customers,
+    orders,
+    products,
+    inventory,
+    loyaltyOrdersRequired,
+  });
+  const pioneerMembers = customerDir.filter((c) => c.hasLoyaltyCard);
+  const repeatCount = customerDir.filter((c) => c.isRepeatCustomer).length;
+  const auditFlagged = customerDir.filter((c) => c.hasAuditIssue);
+  const monthFreeGifts = activeOrders.reduce((s, o) => s + (Number(o.redeemedRewardsCount) || 0), 0);
+
+  sectionHeading(`Pioneer Loyalty & Repeat Customers (${pioneerMembers.length} cards)`);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...muted);
+  doc.text(
+    `Repeat Buyers: ${repeatCount}   |   Free Gifts This Month: ${monthFreeGifts} (${pdfMoney(totals.loyaltyCost)} absorbed in COGS)   |   Audit Flags: ${auditFlagged.length}`,
+    margin,
+    y
+  );
+  y += 16;
+
+  if (pioneerMembers.length > 0) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
     doc.setTextColor(...muted);
-    doc.text(
-      `Loyalty Program: ${cardHolders} active loyalty card holder(s) · Free gift cost absorbed this month: ${pdfMoney(totals.loyaltyCost)}`,
-      margin,
-      y
-    );
+    doc.text('CARD', margin, y);
+    doc.text('MEMBER', margin + 66, y);
+    doc.text('STAMPS', margin + 215, y, { align: 'right' });
+    doc.text('STATUS', margin + 315, y, { align: 'right' });
+    doc.text('REDEEMED', margin + 400, y, { align: 'right' });
+    doc.text('FREE COST', margin + 468, y, { align: 'right' });
+    doc.text('AUDIT', pageW - margin, y, { align: 'right' });
+    y += 11;
+
+    for (const m of pioneerMembers) {
+      ensureSpace(16);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(...ink);
+      doc.text(String(m.cardNumber || 'PNR').slice(0, 10), margin, y);
+      doc.text(String(m.name || '').slice(0, 26), margin + 66, y);
+      doc.text(`${m.currentStamps}/${m.req}`, margin + 215, y, { align: 'right' });
+      doc.setTextColor(...(m.isEligible ? green : muted));
+      doc.text(m.isEligible ? `Eligible x${m.eligibleRewards}` : `${m.neededForNext} to go`, margin + 315, y, { align: 'right' });
+      doc.setTextColor(...ink);
+      doc.text(String(m.freeGiftsGiven || 0), margin + 400, y, { align: 'right' });
+      doc.text(pdfMoney(m.freeGiftsCost || 0), margin + 468, y, { align: 'right' });
+      doc.setTextColor(...(m.hasAuditIssue ? red : green));
+      doc.text(m.hasAuditIssue ? 'CHECK' : 'OK', pageW - margin, y, { align: 'right' });
+      y += 14;
+    }
+    y += 8;
   }
 
   addFooter();

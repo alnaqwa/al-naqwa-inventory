@@ -20,11 +20,14 @@ import {
   getEffectiveUnitCost,
   getOrderItems,
   getTodayISO,
-  isOrderActive,
   round2,
 } from '../utils/constants';
-
-const normPhone = (p) => String(p || '').replace(/\D/g, '');
+import {
+  buildCustomerDirectory,
+  calculateOrderStamps,
+  detectProductSpec,
+  normPhone,
+} from '../utils/loyalty';
 
 export function OrderModal({
   open,
@@ -87,40 +90,17 @@ export function OrderModal({
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [error, setError] = useState('');
 
-  // Build searchable directory of past customers + saved loyalty card customers
+  // Build searchable directory of past repeat customers + Pioneer card members
   const customerDirectory = useMemo(() => {
-    const map = new Map();
-    for (const c of customers) {
-      const k = normPhone(c.phone) || c.name.toLowerCase();
-      map.set(k, {
-        name: c.name,
-        phone: c.phone,
-        hasLoyaltyCard: Boolean(c.hasLoyaltyCard),
-        cardNumber: c.cardNumber || '',
-        rewardsRedeemed: Number(c.rewardsRedeemed) || 0,
-        orderCount: 0,
-      });
-    }
-    for (const o of orders) {
-      if (!isOrderActive(o)) continue;
-      if (isEditing && o.id === order.id) continue;
-      const k = normPhone(o.phone) || (o.customerName || '').toLowerCase();
-      if (!k) continue;
-      const existing = map.get(k) || {
-        name: o.customerName,
-        phone: o.phone || '',
-        hasLoyaltyCard: false,
-        cardNumber: '',
-        rewardsRedeemed: 0,
-        orderCount: 0,
-      };
-      existing.orderCount += 1;
-      if (!existing.name && o.customerName) existing.name = o.customerName;
-      if (!existing.phone && o.phone) existing.phone = o.phone;
-      map.set(k, existing);
-    }
-    return Array.from(map.values());
-  }, [customers, orders, isEditing, order]);
+    const baseOrders = isEditing ? orders.filter((o) => o.id !== order.id) : orders;
+    return buildCustomerDirectory({
+      customers,
+      orders: baseOrders,
+      products,
+      inventory,
+      loyaltyOrdersRequired,
+    });
+  }, [customers, orders, products, inventory, loyaltyOrdersRequired, isEditing, order]);
 
   const matchingCustomers = useMemo(() => {
     if (!showSuggestions) return [];
@@ -141,13 +121,6 @@ export function OrderModal({
     if (!qd) return null;
     return customerDirectory.find((c) => normPhone(c.phone) === qd) || null;
   }, [customerDirectory, phone]);
-
-  const loyaltyEligibleCount = useMemo(() => {
-    if (!matchedCustomer?.hasLoyaltyCard) return 0;
-    const req = Math.max(1, Number(loyaltyOrdersRequired) || 5);
-    const earned = Math.floor(matchedCustomer.orderCount / req);
-    return Math.max(0, earned - matchedCustomer.rewardsRedeemed);
-  }, [matchedCustomer, loyaltyOrdersRequired]);
 
   const handleTierSwitch = (nextTier) => {
     setPriceTier(nextTier);
@@ -188,9 +161,12 @@ export function OrderModal({
         const qty = Math.max(0, Number(l.quantity) || 0);
         const unitCost = getEffectiveUnitCost(p, inventoryMap, productsMap);
         const unitPrice = l.isLoyaltyFree ? 0 : Math.max(0, Number(l.unitPrice) || 0);
+        const spec = detectProductSpec(p, inventoryMap);
         return {
           productId: p.id,
           productName: p.name,
+          productKind: p.type === 'bundle' ? 'bundle' : spec.kind,
+          volumeMl: p.type === 'bundle' ? 0 : spec.volumeMl,
           quantity: qty,
           unitPrice,
           unitCost,
@@ -201,6 +177,23 @@ export function OrderModal({
       })
       .filter(Boolean);
   }, [lines, productsMap, inventoryMap]);
+
+  const orderStampInfo = useMemo(
+    () => calculateOrderStamps(enrichedLines, productsMap, inventoryMap),
+    [enrichedLines, productsMap, inventoryMap]
+  );
+
+  const reqStamps = Math.max(1, Number(loyaltyOrdersRequired) || 5);
+  const stampsBefore = matchedCustomer?.hasLoyaltyCard ? matchedCustomer.currentStamps : 0;
+  const stampsWithOrder = stampsBefore + (STOCK_INACTIVE_STATUSES.includes(status) ? 0 : orderStampInfo.stamps);
+  const freeQtyInCart = orderStampInfo.freeGiftsRedeemed;
+  const isRedemptionValid =
+    matchedCustomer?.hasLoyaltyCard && stampsWithOrder >= freeQtyInCart * reqStamps;
+  const stampsAfterOrder = Math.max(0, stampsWithOrder - freeQtyInCart * reqStamps);
+  const willBecomeEligible =
+    matchedCustomer?.hasLoyaltyCard &&
+    !STOCK_INACTIVE_STATUSES.includes(status) &&
+    Math.floor(stampsAfterOrder / reqStamps) > Math.floor(stampsBefore / reqStamps);
 
   const subtotal = round2(enrichedLines.reduce((s, l) => s + l.unitPrice * l.quantity, 0));
   const totalQty = enrichedLines.reduce((s, l) => s + l.quantity, 0);
@@ -348,6 +341,8 @@ export function OrderModal({
       readyDeductions,
       stockApplied: willDeductStock,
       redeemedRewardsCount: enrichedLines.filter((l) => l.isLoyaltyFree).reduce((s, l) => s + l.quantity, 0),
+      loyaltyStampsEarned: willDeductStock ? orderStampInfo.stamps : 0,
+      loyaltyRedemptionValid: freeQtyInCart > 0 ? Boolean(isRedemptionValid) : null,
     });
   };
 
@@ -440,21 +435,44 @@ export function OrderModal({
           </div>
         )}
 
-        {/* Loyalty Eligibility Banner */}
+        {/* Pioneer Loyalty Live Preview Banner */}
         {matchedCustomer?.hasLoyaltyCard && (
-          <div className={`callout ${loyaltyEligibleCount > 0 ? 'callout-gold' : 'callout-ok'}`}>
-            <Gift size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+          <div className={`callout ${freeQtyInCart > 0 && !isRedemptionValid ? 'callout-warn' : matchedCustomer.isEligible || willBecomeEligible ? 'callout-gold' : 'callout-ok'}`} style={{ flexDirection: 'column', gap: 5 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7, width: '100%' }}>
+              <Gift size={16} style={{ flexShrink: 0 }} />
+              <div style={{ flex: 1 }}>
+                <strong>Pioneer Card {matchedCustomer.cardNumber || 'Member'}</strong>
+                {matchedCustomer.isEligible && freeQtyInCart === 0 ? (
+                  <> — <strong>Eligible ×{matchedCustomer.eligibleRewards} FREE gift!</strong> Check “Free Loyalty Gift” on any item below.</>
+                ) : freeQtyInCart > 0 && !isRedemptionValid ? (
+                  <> — <strong>Not eligible yet!</strong> Only {stampsWithOrder}/{reqStamps} stamps (needs {Math.max(0, freeQtyInCart * reqStamps - stampsWithOrder)} more). Free gift will be flagged for review.</>
+                ) : freeQtyInCart > 0 && isRedemptionValid ? (
+                  <> — <strong>Valid free gift!</strong> Card goal auto-resets: {stampsBefore} → <strong>{stampsAfterOrder}/{reqStamps}</strong> stamps.</>
+                ) : willBecomeEligible ? (
+                  <> — This order unlocks a <strong>FREE perfume/attar</strong>! ({stampsBefore} → <strong>{stampsAfterOrder}/{reqStamps}</strong> stamps)</>
+                ) : (
+                  <> — <span className="num">{stampsBefore}/{reqStamps}</span> stamps now · after this order: <strong className="num">{stampsAfterOrder}/{reqStamps}</strong> ({Math.max(0, reqStamps - stampsAfterOrder)} more needed)</>
+                )}
+              </div>
+            </div>
+            {!STOCK_INACTIVE_STATUSES.includes(status) && (orderStampInfo.qualifyingParts.length > 0 || orderStampInfo.nonQualifyingParts.length > 0) && (
+              <div style={{ fontSize: 11.5, opacity: 0.9, paddingLeft: 23 }}>
+                {orderStampInfo.qualifyingParts.length > 0 && (
+                  <span>Counts: <strong>{orderStampInfo.qualifyingParts.join(', ')}</strong>. </span>
+                )}
+                {orderStampInfo.nonQualifyingParts.length > 0 && (
+                  <span>Not counted (progress kept): {orderStampInfo.nonQualifyingParts.join(', ')}.</span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {!matchedCustomer?.hasLoyaltyCard && freeQtyInCart > 0 && (
+          <div className="callout callout-warn">
+            <AlertTriangle size={15} style={{ flexShrink: 0 }} />
             <span>
-              {loyaltyEligibleCount > 0 ? (
-                <>
-                  <strong>Loyalty Card Eligible ({matchedCustomer.cardNumber || 'VIP'})!</strong>{' '}
-                  {matchedCustomer.name} has <strong>{loyaltyEligibleCount} free perfume/attar reward{loyaltyEligibleCount > 1 ? 's' : ''}</strong> available. Check “Free Loyalty Gift” on any item below to balance profit automatically!
-                </>
-              ) : (
-                <>
-                  Loyalty Card {matchedCustomer.cardNumber || 'Active'}: {matchedCustomer.orderCount % loyaltyOrdersRequired}/{loyaltyOrdersRequired} orders toward next free gift.
-                </>
-              )}
+              <strong>Not a Pioneer Member:</strong> “Free Loyalty Gift” is checked, but this customer has no saved Pioneer Card. The cost will still balance in P&amp;L and be flagged for review.
             </span>
           </div>
         )}

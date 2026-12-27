@@ -162,6 +162,8 @@ export function createSeedData() {
       id: 'prod_irani_30',
       name: 'Irani Bakhur 30ml',
       type: 'single',
+      productKind: 'perfume',
+      volumeMl: 30,
       sellingPrice: 1650,
       wholesalePrice: 1300,
       readyStock: 4,
@@ -187,6 +189,8 @@ export function createSeedData() {
       id: 'prod_oud_6',
       name: 'Oud Malaki 6ml Attar',
       type: 'single',
+      productKind: 'attar',
+      volumeMl: 6,
       sellingPrice: 650,
       wholesalePrice: 480,
       readyStock: 8,
@@ -211,6 +215,8 @@ export function createSeedData() {
       id: 'prod_irani_6',
       name: 'Irani Bakhur 6ml Attar',
       type: 'single',
+      productKind: 'attar',
+      volumeMl: 6,
       sellingPrice: 480,
       wholesalePrice: 350,
       readyStock: 6,
@@ -256,16 +262,18 @@ export function createSeedData() {
     },
   ];
 
-  // Sample customers with loyalty cards (Rafiqul Islam has 5 orders -> ELIGIBLE for Free Perfume/Attar!)
+  // Sample Pioneer card members (Rafiqul & Anika demonstrate qualifying 6ml+/30ml+ stamp counting)
   const customers = [
     {
       id: 'cust_rafiq',
       name: 'Rafiqul Islam',
       phone: '01712-450121',
       hasLoyaltyCard: true,
-      cardNumber: 'ANQ-001',
+      isPioneer: true,
+      cardNumber: 'PNR-001',
+      startingStamps: 0,
       rewardsRedeemed: 0,
-      notes: 'VIP repeat buyer — loves smoky scents',
+      notes: 'Pioneer Member — loves smoky scents',
       isDemo: true,
     },
     {
@@ -273,9 +281,11 @@ export function createSeedData() {
       name: 'Anika Tabassum',
       phone: '01822-789022',
       hasLoyaltyCard: true,
-      cardNumber: 'ANQ-002',
+      isPioneer: true,
+      cardNumber: 'PNR-002',
+      startingStamps: 0,
       rewardsRedeemed: 0,
-      notes: 'Loves Oud Malaki attar',
+      notes: 'Pioneer Member — loves Oud Malaki attar',
       isDemo: true,
     },
   ];

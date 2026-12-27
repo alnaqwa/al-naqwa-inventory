@@ -116,7 +116,7 @@ export function OrdersView({
               ? 'Ads, courier fees & operating costs'
               : subTab === 'personal'
               ? 'Perfumes & attars kept for yourself or gifted'
-              : 'Repeat customers & free gift loyalty cards'}
+              : 'Pioneer members, repeat buyers & free gift eligibility'}
           </p>
         </div>
         {subTab === 'orders' && (
@@ -143,7 +143,7 @@ export function OrdersView({
             <Gift size={14} /> {t(lang, 'gifts_personal')} ({personalUses.length})
           </button>
           <button type="button" className={`segmented-btn ${subTab === 'customers' ? 'active' : ''}`} onClick={() => onSubTabChange('customers')}>
-            <Users size={14} /> Customers & Loyalty
+            <Users size={14} /> Pioneer &amp; Repeat
           </button>
         </div>
       </div>
@@ -221,7 +221,11 @@ export function OrdersView({
                         <div className="order-customer">
                           {order.customerName}
                           <span className={`badge ${getStatusBadgeClass(status)}`}>{status}</span>
-                          {hasFreeGift && <span className="badge badge-gold"><Gift size={10} /> Loyalty Freebie</span>}
+                          {hasFreeGift && order.loyaltyRedemptionValid === false ? (
+                            <span className="badge badge-critical"><Gift size={10} /> Freebie (Check)</span>
+                          ) : hasFreeGift ? (
+                            <span className="badge badge-gold"><Gift size={10} /> Pioneer Freebie</span>
+                          ) : null}
                         </div>
                         <div className="order-phone">
                           {order.phone && (
@@ -320,6 +324,8 @@ export function OrdersView({
         <CustomersView
           customers={customers}
           orders={orders}
+          products={products}
+          inventory={inventory}
           loyaltyOrdersRequired={loyaltyOrdersRequired}
           onSaveCustomer={onSaveCustomer}
           onStartOrderForCustomer={onStartOrderForCustomer}
