@@ -31,7 +31,6 @@ export function exportOrdersCSV(orders) {
     'Customer',
     'Phone',
     'Status',
-    'Channel',
     'Campaign',
     'Items',
     'Total Qty',
@@ -56,7 +55,6 @@ export function exportOrdersCSV(orders) {
       o.customerName,
       o.phone || '',
       o.status || 'Delivered',
-      o.channel || '',
       o.campaign || '',
       itemsStr,
       o.quantity,
@@ -108,4 +106,19 @@ export function exportExpensesCSV(expenses) {
   const headers = ['ID', 'Date', 'Category', 'Description', 'Amount (BDT)'];
   const rows = expenses.map((e) => [e.id, e.date, e.category, e.title, e.amount]);
   downloadCSV(`arcanum-expenses-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+}
+
+export function exportPersonalUsesCSV(personalUses) {
+  const headers = ['ID', 'Date', 'Type', 'Item / Product', 'Qty', 'Source', 'Recipient / Note', 'Cost Value (BDT)'];
+  const rows = personalUses.map((u) => [
+    u.id,
+    u.date,
+    u.purpose,
+    u.itemName,
+    u.quantity,
+    u.deductFrom || 'raw',
+    u.recipient || '',
+    u.costValue,
+  ]);
+  downloadCSV(`arcanum-gifts-personal-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
 }

@@ -77,11 +77,13 @@ export default function App() {
   const [suppliers, setSuppliers] = useState([]);
   const [adjustments, setAdjustments] = useState([]);
   const [customers, setCustomers] = useState([]);
+  const [personalUses, setPersonalUses] = useState([]);
   const [meta, setMeta] = useState(DEFAULT_META);
 
   const [activeTab, setActiveTab] = useState('dashboard');
   const [inventorySubTab, setInventorySubTab] = useState('stock');
   const [ordersSubTab, setOrdersSubTab] = useState('orders');
+  const [labPrefillOilId, setLabPrefillOilId] = useState(null);
 
   // Modals
   const [invModal, setInvModal] = useState({ open: false, item: null });
@@ -121,7 +123,7 @@ export default function App() {
     toastTimers.current.set(id, timer);
   }, []);
 
-  // Load persisted state from IndexedDB v2
+  // Load persisted state from IndexedDB v3
   useEffect(() => {
     let active = true;
     loadAppState().then((state) => {
@@ -134,6 +136,7 @@ export default function App() {
       setSuppliers(state.suppliers);
       setAdjustments(state.adjustments);
       setCustomers(state.customers);
+      setPersonalUses(state.personalUses || []);
       setMeta(state.meta);
       setUnlocked(!state.meta?.pinHash);
       setLoaded(true);
@@ -152,8 +155,8 @@ export default function App() {
   // Persist on state changes
   useEffect(() => {
     if (!loaded) return;
-    saveAppState({ inventory, products, orders, expenses, batches, suppliers, adjustments, customers, meta });
-  }, [loaded, inventory, products, orders, expenses, batches, suppliers, adjustments, customers, meta]);
+    saveAppState({ inventory, products, orders, expenses, batches, suppliers, adjustments, customers, personalUses, meta });
+  }, [loaded, inventory, products, orders, expenses, batches, suppliers, adjustments, customers, personalUses, meta]);
 
   // PWA install prompt
   useEffect(() => {
@@ -548,6 +551,52 @@ export default function App() {
     });
   }, [orders, inventory, products, customers, applyOrderStock, pushToast]);
 
+  // Gifts & Personal Use handlers (auto-deduct & restore with 5s Undo)
+  const handleAddPersonalUse = useCallback((payload) => {
+    const newEntry = { ...payload, id: generateId('pu'), isDemo: false };
+    const prevInv = [...inventory];
+    const prevProds = [...products];
+    const prevPersonal = [...personalUses];
+
+    const updated = applyOrderStock(inventory, products, payload.deductions, payload.readyDeductions, -1);
+    setInventory(updated.nextInv);
+    setProducts(updated.nextProd);
+    setPersonalUses((prev) => [newEntry, ...prev]);
+    pushToast(`Logged ${payload.purpose}: ${payload.itemName} (-${formatBDT(payload.costValue)})`, 'info', () => {
+      setInventory(prevInv);
+      setProducts(prevProds);
+      setPersonalUses(prevPersonal);
+      pushToast('Gift/personal entry undone & stock restored', 'info');
+    });
+  }, [inventory, products, personalUses, applyOrderStock, pushToast]);
+
+  const handleDeletePersonalUse = useCallback((entry) => {
+    const prevInv = [...inventory];
+    const prevProds = [...products];
+    const prevPersonal = [...personalUses];
+
+    const restored = applyOrderStock(inventory, products, entry.deductions, entry.readyDeductions, +1);
+    setInventory(restored.nextInv);
+    setProducts(restored.nextProd);
+    setPersonalUses((prev) => prev.filter((u) => u.id !== entry.id));
+    pushToast(`Removed ${entry.itemName} & stock restored`, 'info', () => {
+      setInventory(prevInv);
+      setProducts(prevProds);
+      setPersonalUses(prevPersonal);
+    });
+  }, [inventory, products, personalUses, applyOrderStock, pushToast]);
+
+  const handleMixOilInLab = useCallback((oilId) => {
+    setLabPrefillOilId(oilId);
+    setActiveTab('inventory');
+    setInventorySubTab('lab');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleCreateProductFromLab = useCallback((draftProduct) => {
+    setProdModal({ open: true, product: draftProduct });
+  }, []);
+
   // Copy Today's Summary
   const handleCopySummary = useCallback(() => {
     const today = getTodayISO();
@@ -555,26 +604,30 @@ export default function App() {
     const rev = todayOrders.reduce((s, o) => s + (Number(o.totalRevenue) || 0), 0);
     const prof = todayOrders.reduce((s, o) => s + (Number(o.netProfit) || 0), 0);
     const due = orders.filter(isOrderActive).reduce((s, o) => s + Math.max(0, Number(o.dueAmount) || 0), 0);
+    const todayGifts = personalUses.filter((u) => u.date === today).reduce((s, u) => s + (Number(u.costValue) || 0), 0);
+    const activeMac = batches.filter((b) => b.status !== 'Bottled').length;
     const text = [
       `Arcanum of Al Naqwa Fragrances — Daily Summary (${today})`,
       `Orders Today: ${todayOrders.length}`,
       `Revenue Today: ${formatBDT(rev)}`,
-      `Profit Today: ${formatBDT(prof)}`,
+      `Gross Profit Today: ${formatBDT(prof)}`,
+      todayGifts > 0 ? `Gifts / Personal Cost Today: -${formatBDT(todayGifts)}` : null,
       `Total Pending COD: ${formatBDT(due)}`,
+      `Under Maceration: ${activeMac} batch(es)`,
       `Low Stock Items (${lowStockItems.length}): ${lowStockItems.map((i) => `${i.name} (${formatQty(i.stock, i.unit)})`).join(', ') || 'None'}`,
-    ].join('\n');
+    ].filter(Boolean).join('\n');
     navigator.clipboard?.writeText(text).then(
       () => pushToast("Today's summary copied!", 'success'),
       () => pushToast('Could not copy to clipboard', 'warning')
     );
-  }, [orders, lowStockItems, pushToast]);
+  }, [orders, personalUses, batches, lowStockItems, pushToast]);
 
   // Backup / Export / Notifications / Demo
   const handleExportBackup = useCallback(() => {
-    exportBackupJSON({ inventory, products, orders, expenses, batches, suppliers, adjustments, customers, meta });
+    exportBackupJSON({ inventory, products, orders, expenses, batches, suppliers, adjustments, customers, personalUses, meta });
     setMeta((prev) => ({ ...prev, lastBackupAt: new Date().toISOString() }));
     pushToast('JSON backup downloaded', 'success');
-  }, [inventory, products, orders, expenses, batches, suppliers, adjustments, customers, meta, pushToast]);
+  }, [inventory, products, orders, expenses, batches, suppliers, adjustments, customers, personalUses, meta, pushToast]);
 
   const handleImportBackupFile = useCallback(async (file) => {
     try {
@@ -588,6 +641,7 @@ export default function App() {
       setSuppliers(restored.suppliers);
       setAdjustments(restored.adjustments);
       setCustomers(restored.customers);
+      setPersonalUses(restored.personalUses || []);
       setMeta(restored.meta);
       await saveAppState(restored);
       pushToast(`Restored ${restored.inventory.length} items, ${restored.orders.length} orders`, 'success');
@@ -604,12 +658,14 @@ export default function App() {
         expenses,
         inventory,
         customers,
+        personalUses,
+        batches,
       });
       pushToast('Monthly Balance Sheet PDF downloaded!', 'success');
     } catch {
       pushToast('Could not generate PDF', 'error');
     }
-  }, [orders, expenses, inventory, customers, pushToast]);
+  }, [orders, expenses, inventory, customers, personalUses, batches, pushToast]);
 
   const handleEnableNotifications = useCallback(async () => {
     const result = await requestNotificationPermission();
@@ -647,6 +703,7 @@ export default function App() {
         setBatches((p) => p.filter((x) => !x.isDemo));
         setSuppliers((p) => p.filter((x) => !x.isDemo));
         setCustomers((p) => p.filter((x) => !x.isDemo));
+        setPersonalUses((p) => p.filter((x) => !x.isDemo));
         setMeta((prev) => ({ ...prev, demoSeeded: false }));
         setSettingsOpen(false);
         pushToast('Demo data cleared — ready for real stock!', 'success');
@@ -671,7 +728,8 @@ export default function App() {
         setSuppliers(s.suppliers);
         setAdjustments(s.adjustments);
         setCustomers(s.customers);
-        setMeta((prev) => ({ ...s.meta, pinHash: prev.pinHash, lang: prev.lang }));
+        setPersonalUses(s.personalUses || []);
+        setMeta((prev) => ({ ...s.meta, pinHash: prev.pinHash, lang: prev.lang, theme: prev.theme }));
         setSettingsOpen(false);
         pushToast('Sample demo data loaded', 'success');
       },
@@ -682,7 +740,7 @@ export default function App() {
     setConfirmState({
       open: true,
       title: 'Reset All Data?',
-      message: 'Erase ALL inventory, products, orders, expenses, batches, suppliers, and customers from this device?',
+      message: 'Erase ALL inventory, products, orders, expenses, gifts/personal, batches, suppliers, and customers from this device?',
       confirmLabel: 'Erase Everything',
       danger: true,
       onConfirm: () => {
@@ -694,7 +752,8 @@ export default function App() {
         setSuppliers([]);
         setAdjustments([]);
         setCustomers([]);
-        setMeta((prev) => ({ ...DEFAULT_META, initializedAt: new Date().toISOString(), lang: prev.lang, pinHash: prev.pinHash }));
+        setPersonalUses([]);
+        setMeta((prev) => ({ ...DEFAULT_META, initializedAt: new Date().toISOString(), lang: prev.lang, pinHash: prev.pinHash, theme: prev.theme }));
         setSettingsOpen(false);
         pushToast('All data erased', 'info');
       },
@@ -806,11 +865,13 @@ export default function App() {
             expenses={expenses}
             batches={batches}
             customers={customers}
+            personalUses={personalUses}
             meta={meta}
             hasDemoData={hasDemoData}
             onNewOrder={() => setOrderModal({ open: true, order: null, defaultProductId: null })}
             onAddInventory={() => { setActiveTab('inventory'); setInventorySubTab('stock'); setInvModal({ open: true, item: null }); }}
             onRestockItem={(item) => setRestockModal({ open: true, item })}
+            onMixOilInLab={handleMixOilInLab}
             onGoToTab={goToTab}
             onOpenClearDemo={handleClearDemoData}
             onExportBackup={handleExportBackup}
@@ -830,7 +891,12 @@ export default function App() {
             adjustments={adjustments}
             suppliers={suppliers}
             subTab={inventorySubTab}
-            onSubTabChange={setInventorySubTab}
+            labPrefillOilId={labPrefillOilId}
+            onSubTabChange={(st) => {
+              setInventorySubTab(st);
+              if (st !== 'lab') setLabPrefillOilId(null);
+            }}
+            onMixOilInLab={handleMixOilInLab}
             onAddInventory={() => setInvModal({ open: true, item: null })}
             onEditInventory={(item) => setInvModal({ open: true, item })}
             onRestockInventory={(item) => setRestockModal({ open: true, item })}
@@ -844,6 +910,7 @@ export default function App() {
             onCreateBatch={handleCreateBatch}
             onUpdateBatchStatus={handleUpdateBatchStatus}
             onDeleteBatch={handleDeleteBatch}
+            onCreateProductFromLab={handleCreateProductFromLab}
             onSaveSupplier={handleSaveSupplier}
             onDeleteSupplier={handleDeleteSupplier}
           />
@@ -855,6 +922,9 @@ export default function App() {
             orders={orders}
             expenses={expenses}
             customers={customers}
+            personalUses={personalUses}
+            products={products}
+            inventory={inventory}
             loyaltyOrdersRequired={meta.loyaltyOrdersRequired}
             subTab={ordersSubTab}
             onSubTabChange={setOrdersSubTab}
@@ -866,6 +936,8 @@ export default function App() {
             onAddExpense={handleAddExpense}
             onDeleteExpense={handleDeleteExpense}
             onSaveCustomer={handleSaveCustomer}
+            onAddPersonalUse={handleAddPersonalUse}
+            onDeletePersonalUse={handleDeletePersonalUse}
             onStartOrderForCustomer={(cust) =>
               setOrderModal({
                 open: true,
@@ -884,6 +956,8 @@ export default function App() {
             expenses={expenses}
             inventory={inventory}
             customers={customers}
+            personalUses={personalUses}
+            batches={batches}
             onToast={pushToast}
           />
         )}
@@ -913,7 +987,7 @@ export default function App() {
           </button>
         </div>
         <div className="sidebar-foot">
-          <span style={{ color: 'var(--gold)', fontWeight: 600 }}>v2.0 · Offline-Ready</span>
+          <span style={{ color: 'var(--gold)', fontWeight: 600 }}>v3.0 · Offline-Ready</span>
           <span>IndexedDB · BDT ৳</span>
         </div>
       </nav>

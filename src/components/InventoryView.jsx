@@ -18,11 +18,13 @@ import {
 } from 'lucide-react';
 import {
   CATEGORIES,
+  daysBetweenISO,
   estimateDaysLeftMap,
   expandProductBom,
   formatBDT,
   formatQty,
   getEffectiveUnitCost,
+  getTodayISO,
   isItemLowStock,
   isItemOutOfStock,
 } from '../utils/constants';
@@ -42,7 +44,9 @@ export function InventoryView({
   adjustments,
   suppliers,
   subTab,
+  labPrefillOilId,
   onSubTabChange,
+  onMixOilInLab,
   onAddInventory,
   onEditInventory,
   onRestockInventory,
@@ -56,11 +60,35 @@ export function InventoryView({
   onCreateBatch,
   onUpdateBatchStatus,
   onDeleteBatch,
+  onCreateProductFromLab,
   onSaveSupplier,
   onDeleteSupplier,
 }) {
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
+  const today = getTodayISO();
+
+  const activeBatchesByOil = useMemo(() => {
+    const map = new Map();
+    for (const b of batches) {
+      if (b.status === 'Bottled') continue;
+      if (b.oilId) {
+        const list = map.get(b.oilId) || [];
+        list.push(b);
+        map.set(b.oilId, list);
+      }
+      if (Array.isArray(b.ingredients)) {
+        for (const ing of b.ingredients) {
+          if (ing.itemId && ing.itemId !== b.oilId) {
+            const list = map.get(ing.itemId) || [];
+            if (!list.some((x) => x.id === b.id)) list.push(b);
+            map.set(ing.itemId, list);
+          }
+        }
+      }
+    }
+    return map;
+  }, [batches]);
 
   const inventoryMap = useMemo(() => new Map(inventory.map((i) => [i.id, i])), [inventory]);
   const productsMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
@@ -399,14 +427,17 @@ export function InventoryView({
 
       {subTab === 'lab' && (
         <LabView
+          key={labPrefillOilId || 'lab-default'}
           inventory={inventory}
           batches={batches}
           adjustments={adjustments}
           meta={meta}
+          prefillOilId={labPrefillOilId}
           onUpdateMeta={onUpdateMeta}
           onCreateBatch={onCreateBatch}
           onUpdateBatchStatus={onUpdateBatchStatus}
           onDeleteBatch={onDeleteBatch}
+          onCreateProductFromLab={onCreateProductFromLab}
         />
       )}
 

@@ -112,7 +112,7 @@ export function SettingsModal({
       open={open}
       onClose={onClose}
       title="Settings & Backup"
-      subtitle="On-device IndexedDB v2 · 100% free & private"
+      subtitle="On-device IndexedDB v3 · 100% free & private"
       maxWidth={560}
       footer={<button type="button" className="btn btn-secondary" onClick={onClose}>Done</button>}
     >

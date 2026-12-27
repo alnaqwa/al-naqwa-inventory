@@ -27,10 +27,12 @@ export function LabView({
   batches,
   adjustments,
   meta,
+  prefillOilId,
   onUpdateMeta,
   onCreateBatch,
   onUpdateBatchStatus,
   onDeleteBatch,
+  onCreateProductFromLab,
 }) {
   const bottleSizes = useMemo(() => {
     const base = Array.isArray(meta?.customBottleSizes) && meta.customBottleSizes.length > 0
@@ -54,20 +56,26 @@ export function LabView({
     [inventory]
   );
 
-  // Initial customizable formula rows
+  // Initial customizable formula rows (pre-select oil when launched from Low Stock alert)
   const makeInitialRows = () => {
     const rows = [];
-    const firstOil = inventory.find((i) => i.category === 'Fragrance Oils') || liquidItems[0];
+    const targetOil =
+      (prefillOilId && inventoryMap.get(prefillOilId)) ||
+      inventory.find((i) => i.category === 'Fragrance Oils') ||
+      liquidItems[0];
     const ipm = inventory.find((i) => i.category === 'IPM');
     const alc = inventory.find((i) => i.category === "Perfumer's Alcohol");
-    if (firstOil) rows.push({ itemId: firstOil.id, value: '30' });
-    if (ipm) rows.push({ itemId: ipm.id, value: '10' });
-    if (alc) rows.push({ itemId: alc.id, value: '60' });
+    if (targetOil) rows.push({ itemId: targetOil.id, value: '30' });
+    if (ipm && ipm.id !== targetOil?.id) rows.push({ itemId: ipm.id, value: '10' });
+    if (alc && alc.id !== targetOil?.id) rows.push({ itemId: alc.id, value: '60' });
     if (rows.length === 0 && inventory[0]) rows.push({ itemId: inventory[0].id, value: '100' });
     return rows;
   };
 
   const [batchName, setBatchName] = useState('');
+  const [purpose, setPurpose] = useState('Restock / Maceration'); // 'Restock / Maceration' | 'Experimental / R&D' | 'Personal / Gift'
+  const [countInPL, setCountInPL] = useState(false);
+  const [targetSellPrice, setTargetSellPrice] = useState('');
   const [mixMode, setMixMode] = useState('percent'); // 'percent' | 'direct'
   const [bottleSize, setBottleSize] = useState('30');
   const [newSizeDraft, setNewSizeDraft] = useState('');
@@ -247,9 +255,13 @@ export function LabView({
     const firstIng = computedIngredients[0];
     const defaultLabel = `${firstIng?.name || 'Custom Blend'} (${sizeNum}ml ×${countNum})`;
 
+    const sellNum = round2(Number(targetSellPrice) || 0);
     onCreateBatch(
       {
         name: batchName.trim() || defaultLabel,
+        purpose,
+        countInPL: Boolean(countInPL),
+        targetSellPrice: sellNum,
         oilId: firstIng?.itemId || '',
         oilName: firstIng?.name || 'Custom Blend',
         bottleSize: sizeNum,
@@ -277,7 +289,39 @@ export function LabView({
       deductNow ? allDeductions : []
     );
     setBatchName('');
+    setTargetSellPrice('');
   };
+
+  const handleSaveAsProduct = () => {
+    if (!onCreateProductFromLab || computedIngredients.length === 0) return;
+    const perBottleBom = [
+      ...computedIngredients
+        .filter((i) => i.qtyNeeded > 0)
+        .map((i) => ({ itemId: i.itemId, quantity: round2(i.qtyNeeded / countNum) })),
+      ...computedPackaging
+        .filter((p) => p.qtyNeeded > 0)
+        .map((p) => ({ itemId: p.itemId, quantity: round2(p.qtyNeeded / countNum) })),
+    ];
+    const suggestedPrice =
+      Number(targetSellPrice) > 0
+        ? round2(Number(targetSellPrice))
+        : Math.ceil((costPerBottle / 0.5) / 10) * 10;
+    onCreateProductFromLab({
+      name: batchName.trim() || `${computedIngredients[0].name} Custom ${sizeNum}ml`,
+      type: 'single',
+      sellingPrice: suggestedPrice,
+      wholesalePrice: 0,
+      readyStock: 0,
+      costMode: 'auto',
+      manualCost: costPerBottle,
+      bom: perBottleBom,
+      bundleItems: [],
+    });
+  };
+
+  const targetPriceNum = round2(Number(targetSellPrice) || 0);
+  const estProfitPerBottle = round2(targetPriceNum - costPerBottle);
+  const estMarginPct = targetPriceNum > 0 ? Math.round((estProfitPerBottle / targetPriceNum) * 100) : 0;
 
   const today = getTodayISO();
 
@@ -398,6 +442,37 @@ export function LabView({
               <label className="field-label" htmlFor="lab-name">Batch Name</label>
               <input id="lab-name" className="input" placeholder="e.g. Eid Batch #14" value={batchName} onChange={(e) => setBatchName(e.target.value)} />
             </div>
+            <div className="field">
+              <label className="field-label" htmlFor="lab-purpose">Purpose</label>
+              <select
+                id="lab-purpose"
+                value={purpose}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPurpose(val);
+                  setCountInPL(val === 'Experimental / R&D' || val === 'Personal / Gift');
+                }}
+              >
+                <option value="Restock / Maceration">Restock / Maceration</option>
+                <option value="Experimental / R&D">Experimental / Custom Trial</option>
+                <option value="Personal / Gift">Personal / Gift Blend</option>
+              </select>
+            </div>
+            <div className="field">
+              <label className="field-label" htmlFor="lab-sell">Target Sell / Bottle (৳)</label>
+              <input
+                id="lab-sell"
+                className="input num"
+                type="number"
+                min="0"
+                placeholder="optional"
+                value={targetSellPrice}
+                onChange={(e) => setTargetSellPrice(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="form-grid-2">
             <div className="field">
               <label className="field-label" htmlFor="lab-count">Bottles</label>
               <input id="lab-count" className="input num" type="number" min="1" step="1" value={bottleCount} onChange={(e) => setBottleCount(e.target.value)} />
@@ -548,6 +623,14 @@ export function LabView({
               <span>Total ({formatQty(actualTotalVol, 'ml')} · {formatBDT(costPerMl, { decimals: 2 })}/ml)</span>
               <strong className="num">{formatBDT(totalCost)} ({formatBDT(costPerBottle)}/bottle)</strong>
             </div>
+            {targetPriceNum > 0 && (
+              <div className={`summary-row ${estProfitPerBottle < 0 ? 'loss' : ''}`}>
+                <span>Est. Profit @ {formatBDT(targetPriceNum)}/bottle ({estMarginPct}% margin)</span>
+                <strong className="num" style={{ color: estProfitPerBottle >= 0 ? 'var(--emerald-text)' : 'var(--crimson-text)' }}>
+                  {formatBDT(estProfitPerBottle)}/bottle · {formatBDT(estProfitPerBottle * countNum)} batch
+                </strong>
+              </div>
+            )}
           </div>
 
           {hasShortage && (
@@ -557,19 +640,43 @@ export function LabView({
             </div>
           )}
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={deductNow}
-                onChange={(e) => setDeductNow(e.target.checked)}
-                style={{ appearance: 'auto', WebkitAppearance: 'auto', width: 16, height: 16 }}
-              />
-              Auto-deduct all listed items from inventory
-            </label>
-            <button type="submit" className="btn btn-primary btn-sm" disabled={computedIngredients.length === 0 || actualTotalVol <= 0 || hasShortage}>
-              <FlaskConical size={15} /> Start Maceration Batch
-            </button>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={deductNow}
+                  onChange={(e) => setDeductNow(e.target.checked)}
+                  style={{ appearance: 'auto', WebkitAppearance: 'auto', width: 16, height: 16 }}
+                />
+                Auto-deduct all listed items from inventory
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5, cursor: 'pointer', color: countInPL ? 'var(--amber-text)' : 'var(--text-secondary)' }}>
+                <input
+                  type="checkbox"
+                  checked={countInPL}
+                  onChange={(e) => setCountInPL(e.target.checked)}
+                  style={{ appearance: 'auto', WebkitAppearance: 'auto', width: 16, height: 16 }}
+                />
+                Count batch cost in monthly P&amp;L (R&amp;D / Personal)
+              </label>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+              {onCreateProductFromLab && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={computedIngredients.length === 0 || actualTotalVol <= 0}
+                  onClick={handleSaveAsProduct}
+                >
+                  <BookmarkPlus size={14} /> Save as Product
+                </button>
+              )}
+              <button type="submit" className="btn btn-primary btn-sm" disabled={computedIngredients.length === 0 || actualTotalVol <= 0 || hasShortage}>
+                <FlaskConical size={15} /> {purpose === 'Restock / Maceration' ? 'Start Maceration Batch' : 'Mix, Deduct & Log'}
+              </button>
+            </div>
           </div>
         </form>
       </div>
@@ -577,7 +684,7 @@ export function LabView({
       {/* Maceration Tracker */}
       <div className="surface-card" style={{ marginTop: 0 }}>
         <div className="card-header">
-          <h2 className="card-title"><Clock size={16} style={{ color: 'var(--gold)' }} /> Maceration / Maturation Tracker ({batches.length})</h2>
+          <h2 className="card-title"><Clock size={16} style={{ color: 'var(--gold)' }} /> Maceration & Lab Batches ({batches.length})</h2>
         </div>
         {batches.length === 0 ? (
           <p className="card-meta">No batches logged yet.</p>
@@ -594,6 +701,12 @@ export function LabView({
                   <div className="shortage-info" style={{ minWidth: 180 }}>
                     <div className="shortage-name">
                       <span>{b.name}</span>
+                      {b.purpose && b.purpose !== 'Restock / Maceration' && (
+                        <span className="badge badge-blue">{b.purpose === 'Experimental / R&D' ? 'R&D Trial' : b.purpose}</span>
+                      )}
+                      {b.countInPL && (
+                        <span className="badge badge-low num">P&L: -{formatBDT(b.totalCost)}</span>
+                      )}
                       {b.status === 'Bottled' ? (
                         <span className="badge badge-neutral">Bottled</span>
                       ) : isReady ? (

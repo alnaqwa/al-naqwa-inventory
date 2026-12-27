@@ -76,6 +76,8 @@ const DICT = {
     monthly_goal: 'মাসিক লাভের লক্ষ্য',
     low_stock_panel: 'স্টক কম / রিস্টক প্রয়োজন',
     maceration_ready: 'ম্যাসেরেশন প্রস্তুত',
+    under_maceration: 'ম্যাসেরেশনে আছে',
+    gifts_personal: 'উপহার ও ব্যক্তিগত',
     backup_reminder: 'ব্যাকআপ রিমাইন্ডার',
     recent_orders: 'সাম্প্রতিক অর্ডার',
     top_seller: 'এই মাসের সেরা বিক্রি',

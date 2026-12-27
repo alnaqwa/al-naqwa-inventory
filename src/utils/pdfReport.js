@@ -36,6 +36,8 @@ export async function generateMonthlyBalanceSheetPDF({
   expenses,
   inventory,
   customers = [],
+  personalUses = [],
+  batches = [],
 }) {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth();
@@ -60,6 +62,12 @@ export async function generateMonthlyBalanceSheetPDF({
   const monthExpenses = expenses
     .filter((e) => getMonthKey(e.date) === monthKey)
     .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const monthPersonal = personalUses
+    .filter((u) => getMonthKey(u.date) === monthKey)
+    .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const monthBatches = batches
+    .filter((b) => getMonthKey(b.mixDate) === monthKey)
+    .sort((a, b) => (a.mixDate || '').localeCompare(b.mixDate || ''));
 
   const totals = activeOrders.reduce(
     (acc, o) => {
@@ -78,8 +86,12 @@ export async function generateMonthlyBalanceSheetPDF({
   );
 
   const totalExpenses = monthExpenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+  const totalPersonalCost = monthPersonal.reduce((s, u) => s + (Number(u.costValue) || 0), 0);
+  const totalLabRDCost = monthBatches
+    .filter((b) => b.countInPL)
+    .reduce((s, b) => s + (Number(b.totalCost) || 0), 0);
   const grossProfit = totals.revenue - totals.cogs;
-  const trueNetProfit = grossProfit - totalExpenses;
+  const trueNetProfit = grossProfit - totalExpenses - totalPersonalCost - totalLabRDCost;
   const netMargin = totals.revenue > 0 ? Math.round((trueNetProfit / totals.revenue) * 100) : 0;
   const closingStockValue = inventory.reduce(
     (s, it) => s + (Number(it.stock) || 0) * (Number(it.costPerUnit) || 0),
@@ -266,6 +278,67 @@ export async function generateMonthlyBalanceSheetPDF({
       doc.text(String(exp.category || '').slice(0, 22), margin + 80, y);
       doc.text(String(exp.title || '').slice(0, 42), margin + 205, y);
       doc.text(pdfMoney(exp.amount), pageW - margin, y, { align: 'right' });
+      y += 15;
+    }
+    y += 8;
+  }
+
+  // Gifts & Personal Use breakdown
+  if (monthPersonal.length > 0) {
+    sectionHeading(`Gifts & Personal Use (${monthPersonal.length})`);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(...muted);
+    doc.text('DATE', margin, y);
+    doc.text('ITEM', margin + 72, y);
+    doc.text('TYPE / FOR', margin + 235, y);
+    doc.text('QTY', margin + 410, y, { align: 'right' });
+    doc.text('COST', pageW - margin, y, { align: 'right' });
+    y += 12;
+
+    for (const u of monthPersonal) {
+      ensureSpace(16);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.2);
+      doc.setTextColor(...ink);
+      doc.text(u.date || '', margin, y);
+      doc.text(String(u.itemName || '').slice(0, 30), margin + 72, y);
+      doc.setTextColor(...muted);
+      const metaLabel = `${u.purpose || ''}${u.recipient ? ` (${u.recipient})` : ''}`;
+      doc.text(metaLabel.slice(0, 30), margin + 235, y);
+      doc.setTextColor(...ink);
+      doc.text(`${u.quantity} ${u.unit === 'pcs' ? 'pcs' : u.unit}`, margin + 410, y, { align: 'right' });
+      doc.text(pdfMoney(u.costValue), pageW - margin, y, { align: 'right' });
+      y += 15;
+    }
+    y += 8;
+  }
+
+  // Lab Batches & Experimental R&D breakdown
+  if (monthBatches.length > 0) {
+    sectionHeading(`Lab Batches & Maceration (${monthBatches.length})`);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(...muted);
+    doc.text('BATCH', margin, y);
+    doc.text('PURPOSE', margin + 175, y);
+    doc.text('STATUS / READY', margin + 305, y);
+    doc.text('P&L?', margin + 425, y, { align: 'right' });
+    doc.text('COST', pageW - margin, y, { align: 'right' });
+    y += 12;
+
+    for (const b of monthBatches) {
+      ensureSpace(16);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.2);
+      doc.setTextColor(...ink);
+      doc.text(String(b.name || '').slice(0, 32), margin, y);
+      doc.setTextColor(...muted);
+      doc.text(String(b.purpose || 'Restock / Maceration').slice(0, 22), margin + 175, y);
+      doc.text(`${b.status || 'Macerating'} (${b.readyDate || ''})`, margin + 305, y);
+      doc.text(b.countInPL ? 'Yes' : 'No', margin + 425, y, { align: 'right' });
+      doc.setTextColor(...ink);
+      doc.text(pdfMoney(b.totalCost || 0), pageW - margin, y, { align: 'right' });
       y += 15;
     }
     y += 8;

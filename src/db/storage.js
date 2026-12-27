@@ -1,7 +1,7 @@
 import { createSeedData } from './seedData';
 
 const DB_NAME = 'al_naqwa_fragrances_db';
-const DB_VERSION = 2; // Non-destructive v2 upgrade adding expenses, batches, suppliers, adjustments, customers
+const DB_VERSION = 3; // Non-destructive v3 upgrade adding personalUses store
 const LS_FALLBACK_KEY = 'al_naqwa_fallback_state_v2';
 const LS_LEGACY_KEY = 'al_naqwa_fallback_state_v1';
 const STORES = [
@@ -13,6 +13,7 @@ const STORES = [
   'suppliers',
   'adjustments',
   'customers',
+  'personalUses',
   'meta',
 ];
 
@@ -63,7 +64,7 @@ function openDB() {
 }
 
 export function getStorageMode() {
-  return usingFallback ? 'localStorage (fallback)' : 'IndexedDB v2 (on-device)';
+  return usingFallback ? 'localStorage (fallback)' : 'IndexedDB v3 (on-device)';
 }
 
 function normalizeState(raw) {
@@ -76,6 +77,7 @@ function normalizeState(raw) {
     suppliers: Array.isArray(raw?.suppliers) ? raw.suppliers : [],
     adjustments: Array.isArray(raw?.adjustments) ? raw.adjustments : [],
     customers: Array.isArray(raw?.customers) ? raw.customers : [],
+    personalUses: Array.isArray(raw?.personalUses) ? raw.personalUses : [],
     meta: { ...DEFAULT_META, ...(raw?.meta || {}), id: 'app_meta' },
   };
 }
@@ -167,6 +169,7 @@ export async function saveAppState(state) {
       idbPutAll('suppliers', payload.suppliers),
       idbPutAll('adjustments', payload.adjustments),
       idbPutAll('customers', payload.customers),
+      idbPutAll('personalUses', payload.personalUses),
       idbPutAll('meta', [payload.meta]),
     ]);
     return true;
@@ -180,7 +183,7 @@ export function exportBackupJSON(state) {
   const normalized = normalizeState(state);
   const backup = {
     app: 'Arcanum of Al Naqwa Fragrances',
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     data: normalized,
   };

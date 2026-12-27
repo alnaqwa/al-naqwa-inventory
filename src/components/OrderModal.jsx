@@ -13,7 +13,6 @@ import {
   COURIERS,
   ORDER_STATUSES,
   PAYMENT_METHODS,
-  SALES_CHANNELS,
   STOCK_INACTIVE_STATUSES,
   expandProductBom,
   formatBDT,
@@ -83,7 +82,6 @@ export function OrderModal({
   const [advancePaid, setAdvancePaid] = useState(order ? String(order.advancePaid ?? '') : '');
   const [courier, setCourier] = useState(order?.courier || 'Steadfast');
   const [trackingId, setTrackingId] = useState(order?.trackingId || '');
-  const [channel, setChannel] = useState(order?.channel || 'Facebook Ad');
   const [campaign, setCampaign] = useState(order?.campaign || '');
   const [allowShortageOverride, setAllowShortageOverride] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -345,7 +343,6 @@ export function OrderModal({
       dueAmount,
       courier,
       trackingId: trackingId.trim(),
-      channel,
       campaign: campaign.trim(),
       deductions,
       readyDeductions,
@@ -640,19 +637,13 @@ export function OrderModal({
           </div>
         </div>
 
-        <div className="form-grid-3">
+        <div className="form-grid-2">
           <div className="field">
             <label className="field-label" htmlFor="ord-track">Tracking ID</label>
             <input id="ord-track" className="input" placeholder="e.g. SF-12345" value={trackingId} onChange={(e) => setTrackingId(e.target.value)} />
           </div>
           <div className="field">
-            <label className="field-label" htmlFor="ord-channel">Channel</label>
-            <select id="ord-channel" value={channel} onChange={(e) => setChannel(e.target.value)}>
-              {SALES_CHANNELS.map((ch) => <option key={ch} value={ch}>{ch}</option>)}
-            </select>
-          </div>
-          <div className="field">
-            <label className="field-label" htmlFor="ord-camp">Campaign Tag</label>
+            <label className="field-label" htmlFor="ord-camp">Campaign Tag <span className="field-hint">optional</span></label>
             <input id="ord-camp" className="input" placeholder="Eid, Winter..." value={campaign} onChange={(e) => setCampaign(e.target.value)} />
           </div>
         </div>

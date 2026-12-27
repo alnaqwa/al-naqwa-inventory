@@ -15,6 +15,7 @@ import {
   Download,
   Target,
   Clock,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   daysBetweenISO,
@@ -42,11 +43,13 @@ export function DashboardView({
   expenses,
   batches,
   customers,
+  personalUses = [],
   meta,
   hasDemoData,
   onNewOrder,
   onAddInventory,
   onRestockItem,
+  onMixOilInLab,
   onGoToTab,
   onOpenClearDemo,
   onExportBackup,
@@ -63,12 +66,24 @@ export function DashboardView({
   );
   const hasCritical = lowStockItems.some(isItemOutOfStock);
 
-  const readyBatches = useMemo(
-    () => batches.filter((b) => b.status === 'Ready' || (b.status === 'Macerating' && daysBetweenISO(today, b.readyDate) <= 0)),
-    [batches, today]
+  const activeMacerationBatches = useMemo(
+    () => batches.filter((b) => b.status !== 'Bottled'),
+    [batches]
   );
 
-  // Loyalty customers currently eligible for a FREE perfume/attar
+  const activeBatchByOil = useMemo(() => {
+    const map = new Map();
+    for (const b of activeMacerationBatches) {
+      if (b.oilId) map.set(b.oilId, b);
+      if (Array.isArray(b.ingredients)) {
+        for (const ing of b.ingredients) {
+          if (ing.itemId && !map.has(ing.itemId)) map.set(ing.itemId, b);
+        }
+      }
+    }
+    return map;
+  }, [activeMacerationBatches]);
+
   const eligibleLoyalty = useMemo(() => {
     const req = Math.max(1, Number(meta.loyaltyOrdersRequired) || 5);
     const counts = new Map();
@@ -103,6 +118,19 @@ export function DashboardView({
     [expenses, currentMonthKey]
   );
 
+  const monthPersonalCost = useMemo(
+    () => personalUses.filter((u) => getMonthKey(u.date) === currentMonthKey).reduce((s, u) => s + (Number(u.costValue) || 0), 0),
+    [personalUses, currentMonthKey]
+  );
+
+  const monthLabRDCost = useMemo(
+    () =>
+      batches
+        .filter((b) => b.countInPL && getMonthKey(b.mixDate) === currentMonthKey)
+        .reduce((s, b) => s + (Number(b.totalCost) || 0), 0),
+    [batches, currentMonthKey]
+  );
+
   const summary = useMemo(
     () =>
       monthOrders.reduce(
@@ -124,7 +152,8 @@ export function DashboardView({
     [orders]
   );
 
-  const trueNetProfit = summary.grossProfit - monthExpensesTotal;
+  const extraCosts = monthExpensesTotal + monthPersonalCost + monthLabRDCost;
+  const trueNetProfit = summary.grossProfit - extraCosts;
   const marginPct = summary.revenue > 0 ? Math.round((trueNetProfit / summary.revenue) * 100) : 0;
   const goal = Math.max(1, Number(meta.monthlyProfitGoal) || 50000);
   const goalPct = Math.max(0, Math.min(100, Math.round((trueNetProfit / goal) * 100)));
@@ -155,7 +184,7 @@ export function DashboardView({
       <div className="page-head">
         <div>
           <h1 className="page-title">{t(lang, 'overview')}</h1>
-          <p className="page-subtitle">{formatMonthLabel(currentMonthKey)} performance & stock health</p>
+          <p className="page-subtitle">{formatMonthLabel(currentMonthKey)} performance &amp; stock health</p>
         </div>
         <div className="head-actions">
           <button type="button" className="btn btn-secondary btn-sm" onClick={onCopySummary}>
@@ -176,7 +205,7 @@ export function DashboardView({
 
       {backupOverdue && (
         <div className="demo-banner warn">
-          <div className="demo-banner-text" style={{ color: '#f2be6b' }}>
+          <div className="demo-banner-text" style={{ color: 'var(--amber-text)' }}>
             <Download size={15} style={{ flexShrink: 0 }} />
             <span>{t(lang, 'backup_reminder')}: It&apos;s been 7+ days since your last JSON backup.</span>
           </div>
@@ -186,7 +215,7 @@ export function DashboardView({
 
       {eligibleLoyalty.length > 0 && (
         <div className="demo-banner info">
-          <div className="demo-banner-text" style={{ color: '#93c4e8' }}>
+          <div className="demo-banner-text" style={{ color: 'var(--slate-blue-text)' }}>
             <Gift size={15} style={{ flexShrink: 0 }} />
             <span>
               <strong>{eligibleLoyalty.length} Loyalty Card{eligibleLoyalty.length > 1 ? 's' : ''}</strong> eligible for a FREE perfume/attar:{' '}
@@ -197,17 +226,7 @@ export function DashboardView({
         </div>
       )}
 
-      {readyBatches.length > 0 && (
-        <div className="demo-banner" style={{ borderColor: 'rgba(82,166,120,0.34)', background: 'linear-gradient(90deg, rgba(82,166,120,0.12), rgba(82,166,120,0.03))' }}>
-          <div className="demo-banner-text" style={{ color: '#82d3a5' }}>
-            <FlaskConical size={15} style={{ flexShrink: 0 }} />
-            <span><strong>{t(lang, 'maceration_ready')}:</strong> {readyBatches.map((b) => b.name).join(', ')}</span>
-          </div>
-          <button type="button" className="btn btn-emerald btn-xs" onClick={() => onGoToTab('inventory', 'lab')}>Open Lab</button>
-        </div>
-      )}
-
-      {/* Low Stock / Restock Needed Panel at Top */}
+      {/* Low Stock / Restock Needed Panel with Maceration Recommendations */}
       {lowStockItems.length > 0 && (
         <div className={`shortage-panel ${hasCritical ? 'critical' : ''}`}>
           <div className="card-header" style={{ marginBottom: 8 }}>
@@ -222,21 +241,79 @@ export function DashboardView({
             {lowStockItems.slice(0, 5).map((item) => {
               const out = isItemOutOfStock(item);
               const dl = daysLeftMap.get(item.id);
+              const isOil = item.category === 'Fragrance Oils';
+              const activeBatch = isOil ? activeBatchByOil.get(item.id) : null;
+              const batchDays = activeBatch ? daysBetweenISO(today, activeBatch.readyDate) : null;
+
               return (
-                <div className="shortage-row" key={item.id}>
-                  <div className="shortage-info">
+                <div className="shortage-row" key={item.id} style={{ flexWrap: 'wrap' }}>
+                  <div className="shortage-info" style={{ minWidth: 180 }}>
                     <div className="shortage-name">
                       <span>{item.name}</span>
                       <span className={`badge ${out ? 'badge-critical' : 'badge-low'}`}>{out ? 'Out' : 'Low'}</span>
                       {dl !== null && <span className="badge badge-neutral num">~{dl}d left</span>}
+                      {activeBatch && (
+                        <span className="badge badge-ok num">
+                          <FlaskConical size={10} /> {batchDays <= 0 ? 'Batch Ready!' : `Macerating (${batchDays}d)`}
+                        </span>
+                      )}
                     </div>
                     <div className="shortage-detail num">
                       {formatQty(item.stock, item.unit)} left · Alert &le; {formatQty(item.threshold, item.unit)}
+                      {isOil && !activeBatch && ' · Recommend starting a maceration batch'}
                     </div>
                   </div>
-                  <button type="button" className="btn btn-gold-outline btn-xs" onClick={() => onRestockItem(item)}>
-                    <PackagePlus size={13} /> {t(lang, 'restock')}
-                  </button>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {isOil && onMixOilInLab && (
+                      <button type="button" className="btn btn-emerald btn-xs" onClick={() => onMixOilInLab(item.id)}>
+                        <FlaskConical size={12} /> Macerate
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-gold-outline btn-xs" onClick={() => onRestockItem(item)}>
+                      <PackagePlus size={13} /> {t(lang, 'restock')}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Fragrances Under Maceration Panel */}
+      {activeMacerationBatches.length > 0 && (
+        <div className="surface-card" style={{ marginBottom: 16, padding: '15px 18px' }}>
+          <div className="card-header" style={{ marginBottom: 8 }}>
+            <div className="card-title">
+              <FlaskConical size={16} style={{ color: 'var(--gold)' }} />
+              {t(lang, 'under_maceration')} ({activeMacerationBatches.length})
+            </div>
+            <button type="button" className="btn btn-ghost btn-xs" onClick={() => onGoToTab('inventory', 'lab')}>
+              Open Lab <ArrowRight size={13} />
+            </button>
+          </div>
+          <div className="shortage-list">
+            {activeMacerationBatches.slice(0, 4).map((b) => {
+              const dl = daysBetweenISO(today, b.readyDate);
+              const isReady = b.status === 'Ready' || dl <= 0;
+              return (
+                <div className="shortage-row" key={b.id}>
+                  <div className="shortage-info">
+                    <div className="shortage-name">
+                      <span>{b.name}</span>
+                      {b.purpose && b.purpose !== 'Restock / Maceration' && (
+                        <span className="badge badge-blue">{b.purpose === 'Experimental / R&D' ? 'R&D' : 'Personal/Gift'}</span>
+                      )}
+                    </div>
+                    <div className="shortage-detail num">
+                      Mixed {formatDateShort(b.mixDate)} · Ready {formatDateShort(b.readyDate)}
+                    </div>
+                  </div>
+                  {isReady ? (
+                    <span className="badge badge-ok"><CheckCircle2 size={11} /> Ready!</span>
+                  ) : (
+                    <span className="badge badge-low num">{dl}d left</span>
+                  )}
                 </div>
               );
             })}
@@ -259,13 +336,17 @@ export function DashboardView({
         </div>
 
         <div className="kpi-card">
-          <div className="kpi-label">{t(lang, 'cogs')} + {t(lang, 'expenses_lbl')} <Wallet size={14} style={{ color: 'var(--text-muted)' }} /></div>
-          <div className="kpi-value num">{formatBDT(summary.cost + monthExpensesTotal)}</div>
-          <div className="kpi-foot num">COGS {formatBDT(summary.cost)} · Exp {formatBDT(monthExpensesTotal)}</div>
+          <div className="kpi-label">{t(lang, 'cogs')} + All Costs <Wallet size={14} style={{ color: 'var(--text-muted)' }} /></div>
+          <div className="kpi-value num">{formatBDT(summary.cost + extraCosts)}</div>
+          <div className="kpi-foot num">
+            Exp {formatBDT(monthExpensesTotal)}
+            {monthPersonalCost > 0 ? ` · Gifts ${formatBDT(monthPersonalCost)}` : ''}
+            {monthLabRDCost > 0 ? ` · Lab ${formatBDT(monthLabRDCost)}` : ''}
+          </div>
         </div>
 
         <div className="kpi-card highlight">
-          <div className="kpi-label">{t(lang, 'true_net_profit')} <TrendingUp size={14} style={{ color: trueNetProfit >= 0 ? '#79cc9d' : '#f08989' }} /></div>
+          <div className="kpi-label">{t(lang, 'true_net_profit')} <TrendingUp size={14} style={{ color: trueNetProfit >= 0 ? 'var(--emerald-text)' : 'var(--crimson-text)' }} /></div>
           <div className={`kpi-value num ${trueNetProfit >= 0 ? 'profit' : 'loss'}`}>{formatBDT(trueNetProfit)}</div>
           <div className="kpi-foot num">{marginPct}% net margin</div>
         </div>
@@ -282,9 +363,11 @@ export function DashboardView({
           </span>
         </div>
         <div className="goal-track"><div className={`goal-fill ${goalPct >= 100 ? 'complete' : ''}`} style={{ width: `${goalPct}%` }} /></div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: 'var(--text-muted)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: 'var(--text-muted)', flexWrap: 'wrap', gap: 8 }}>
           <span>{goalPct >= 100 ? 'Target achieved this month!' : `${formatBDT(Math.max(0, goal - trueNetProfit))} remaining to goal`}</span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Clock size={11} /> Pending COD: <strong className="num" style={{ color: '#f0b865' }}>{formatBDT(pendingCODTotal)}</strong></span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <Clock size={11} /> Pending COD: <strong className="num" style={{ color: 'var(--amber-text)' }}>{formatBDT(pendingCODTotal)}</strong>
+          </span>
         </div>
       </div>
 
@@ -319,7 +402,7 @@ export function DashboardView({
                   </div>
                   <div style={{ textAlign: 'right', flexShrink: 0 }}>
                     <div className="num" style={{ fontSize: 13.5, fontWeight: 600 }}>{formatBDT(o.totalRevenue)}</div>
-                    <div className="num" style={{ fontSize: 11.5, color: !isOrderActive(o) ? 'var(--text-muted)' : o.netProfit >= 0 ? '#79cc9d' : '#f08989' }}>
+                    <div className="num" style={{ fontSize: 11.5, color: !isOrderActive(o) ? 'var(--text-muted)' : o.netProfit >= 0 ? 'var(--emerald-text)' : 'var(--crimson-text)' }}>
                       {isOrderActive(o) ? `${o.netProfit >= 0 ? '+' : ''}${formatBDT(o.netProfit)}` : o.status}
                     </div>
                   </div>

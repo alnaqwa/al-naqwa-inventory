@@ -32,12 +32,16 @@ import { t } from '../utils/i18n';
 import { exportOrdersCSV } from '../utils/csv';
 import { ExpensesView } from './ExpensesView';
 import { CustomersView } from './CustomersView';
+import { GiftsPersonalView } from './GiftsPersonalView';
 
 export function OrdersView({
   lang = 'en',
   orders,
   expenses,
   customers,
+  personalUses = [],
+  products = [],
+  inventory = [],
   loyaltyOrdersRequired = 5,
   subTab,
   onSubTabChange,
@@ -50,6 +54,8 @@ export function OrdersView({
   onDeleteExpense,
   onSaveCustomer,
   onStartOrderForCustomer,
+  onAddPersonalUse,
+  onDeletePersonalUse,
 }) {
   const [selectedMonth, setSelectedMonth] = useState(getCurrentMonthKey());
   const [statusFilter, setStatusFilter] = useState('All');
@@ -69,7 +75,7 @@ export function OrdersView({
         if (statusFilter !== 'All' && (o.status || 'Delivered') !== statusFilter) return false;
         if (q) {
           const itemsStr = getOrderItems(o).map((i) => i.productName).join(' ');
-          const hay = `${o.customerName || ''} ${o.phone || ''} ${itemsStr} ${o.trackingId || ''} ${o.channel || ''}`.toLowerCase();
+          const hay = `${o.customerName || ''} ${o.phone || ''} ${itemsStr} ${o.trackingId || ''} ${o.campaign || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -108,6 +114,8 @@ export function OrdersView({
               ? `${selectedMonth === 'all' ? t(lang, 'all_time') : formatMonthLabel(selectedMonth)} · ${stats.count} active orders`
               : subTab === 'expenses'
               ? 'Ads, courier fees & operating costs'
+              : subTab === 'personal'
+              ? 'Perfumes & attars kept for yourself or gifted'
               : 'Repeat customers & free gift loyalty cards'}
           </p>
         </div>
@@ -130,6 +138,9 @@ export function OrdersView({
           </button>
           <button type="button" className={`segmented-btn ${subTab === 'expenses' ? 'active' : ''}`} onClick={() => onSubTabChange('expenses')}>
             <Wallet size={14} /> {t(lang, 'expenses')} ({expenses.length})
+          </button>
+          <button type="button" className={`segmented-btn ${subTab === 'personal' ? 'active' : ''}`} onClick={() => onSubTabChange('personal')}>
+            <Gift size={14} /> {t(lang, 'gifts_personal')} ({personalUses.length})
           </button>
           <button type="button" className={`segmented-btn ${subTab === 'customers' ? 'active' : ''}`} onClick={() => onSubTabChange('customers')}>
             <Users size={14} /> Customers & Loyalty
@@ -219,7 +230,7 @@ export function OrdersView({
                               {waUrl && <a href={waUrl} target="_blank" rel="noreferrer" className="quick-contact wa"><MessageCircle size={11} /> WA</a>}
                             </>
                           )}
-                          {order.channel && <span className="badge badge-neutral" style={{ fontSize: 10 }}>{order.channel}</span>}
+                          {order.campaign && <span className="badge badge-neutral" style={{ fontSize: 10 }}>{order.campaign}</span>}
                         </div>
                       </div>
                       <div className="order-money">
@@ -293,6 +304,16 @@ export function OrdersView({
 
       {subTab === 'expenses' && (
         <ExpensesView expenses={expenses} onAddExpense={onAddExpense} onDeleteExpense={onDeleteExpense} />
+      )}
+
+      {subTab === 'personal' && (
+        <GiftsPersonalView
+          personalUses={personalUses}
+          products={products}
+          inventory={inventory}
+          onAddPersonalUse={onAddPersonalUse}
+          onDeletePersonalUse={onDeletePersonalUse}
+        />
       )}
 
       {subTab === 'customers' && (
