@@ -1,4 +1,4 @@
-const CACHE_NAME = 'arcanum-al-naqwa-pwa-v13';
+const CACHE_NAME = 'arcanum-al-naqwa-pwa-v14';
 const STATIC_ASSETS = [
   './',
   './index.html',

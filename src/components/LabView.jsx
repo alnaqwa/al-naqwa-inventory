@@ -85,6 +85,9 @@ export function LabView({
   const [rows, setRows] = useState(makeInitialRows);
   const [packagingRows, setPackagingRows] = useState([]); // optional bottles/boxes/caps per batch
   const [deductNow, setDeductNow] = useState(true);
+  const [saveMixToStock, setSaveMixToStock] = useState(true);
+  const [mixOutputCategory, setMixOutputCategory] = useState('Attar Oils'); // 'Attar Oils' | 'Perfumes'
+  const [mixOutputName, setMixOutputName] = useState('');
   const [recipeNameDraft, setRecipeNameDraft] = useState('');
   const [showSaveRecipe, setShowSaveRecipe] = useState(false);
 
@@ -257,6 +260,28 @@ export function LabView({
     const defaultLabel = `${firstIng?.name || 'Custom Blend'} (${sizeNum}ml ×${countNum})`;
 
     const sellNum = round2(Number(targetSellPrice) || 0);
+    const liquidCostOnly = round2(computedIngredients.reduce((s, i) => s + i.cost, 0));
+    const exactCostPerMl = actualTotalVol > 0 ? round2(liquidCostOnly / actualTotalVol) : 0;
+    const oilIng = computedIngredients[0];
+    const mixNameFinal =
+      mixOutputName.trim() ||
+      batchName.trim() ||
+      `${oilIng?.name || 'Custom'} ${mixOutputCategory === 'Perfumes' ? 'Perfume Mix' : 'Attar Mix'}`;
+    const mixStockOutput =
+      saveMixToStock && purpose === 'Restock / Maceration'
+        ? {
+            name: mixNameFinal,
+            category: mixOutputCategory,
+            volumeMl: actualTotalVol,
+            costPerMl: exactCostPerMl,
+            formula: {
+              oilPct: oilIng?.pct || 0,
+              ingredients: computedIngredients.map((i) => ({ name: i.name, pct: i.pct, qty: i.qtyNeeded })),
+            },
+            notes: `Mixed from ${computedIngredients.map((i) => `${i.name} ${i.pct}%`).join(' + ')}`,
+          }
+        : null;
+
     onCreateBatch(
       {
         name: batchName.trim() || defaultLabel,
@@ -270,6 +295,7 @@ export function LabView({
         totalVolume: actualTotalVol,
         totalCost,
         costPerBottle,
+        costPerMl: exactCostPerMl,
         ingredients: computedIngredients.map((i) => ({
           itemId: i.itemId,
           name: i.name,
@@ -286,10 +312,13 @@ export function LabView({
         restDays: rd,
         readyDate: addDaysISO(today, rd),
         status: rd === 0 ? 'Ready' : 'Macerating',
+        savedToStockName: mixStockOutput?.name || '',
       },
-      deductNow ? allDeductions : []
+      deductNow ? allDeductions : [],
+      mixStockOutput
     );
     setBatchName('');
+    setMixOutputName('');
     setTargetSellPrice('');
   };
 
@@ -620,9 +649,19 @@ export function LabView({
               </div>
             ))}
             <div className="summary-row total">
-              <span>Total ({formatQty(actualTotalVol, 'ml')} · {formatBDT(costPerMl, { decimals: 2 })}/ml)</span>
+              <span>Total ({formatQty(actualTotalVol, 'ml')} · <strong className="num">{formatBDT(costPerMl, { decimals: 2 })}/ml</strong>)</span>
               <strong className="num">{formatBDT(totalCost)} ({formatBDT(costPerBottle)}/bottle)</strong>
             </div>
+            {costPerMl > 0 && (
+              <div className="summary-row" style={{ fontSize: 12 }}>
+                <span>Auto Mix Cost ({mixOutputCategory === 'Perfumes' ? 'Perfume' : 'Attar'} sizes)</span>
+                <strong className="num" style={{ color: 'var(--gold-bright)' }}>
+                  {mixOutputCategory === 'Perfumes'
+                    ? `15ml: ${formatBDT(costPerMl * 15, { decimals: 2 })} · 30ml: ${formatBDT(costPerMl * 30, { decimals: 2 })}`
+                    : `3ml: ${formatBDT(costPerMl * 3, { decimals: 2 })} · 6ml: ${formatBDT(costPerMl * 6, { decimals: 2 })}`}
+                </strong>
+              </div>
+            )}
             {targetPriceNum > 0 && (
               <div className={`summary-row ${estProfitPerBottle < 0 ? 'loss' : ''}`}>
                 <span>Est. Profit @ {formatBDT(targetPriceNum)}/bottle ({estMarginPct}% margin)</span>
@@ -640,6 +679,43 @@ export function LabView({
             </div>
           )}
 
+          {/* Save Full Mix straight into Inventory (so customer orders deduct from Mix Stock!) */}
+          {purpose === 'Restock / Maceration' && (
+            <div className="surface-card" style={{ padding: '12px 14px', background: 'var(--gold-soft)', borderColor: 'var(--border-gold)' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 600, cursor: 'pointer', color: 'var(--text-primary)' }}>
+                <input
+                  type="checkbox"
+                  checked={saveMixToStock}
+                  onChange={(e) => setSaveMixToStock(e.target.checked)}
+                  style={{ appearance: 'auto', WebkitAppearance: 'auto', width: 16, height: 16 }}
+                />
+                Save finished {formatQty(actualTotalVol, 'ml')} Mix to Inventory Stock ({formatBDT(costPerMl, { decimals: 2 })}/ml)
+              </label>
+              {saveMixToStock && (
+                <div className="form-grid-2" style={{ marginTop: 10 }}>
+                  <div className="field">
+                    <label className="field-label" htmlFor="lab-mix-cat">Mix Type</label>
+                    <select id="lab-mix-cat" value={mixOutputCategory} onChange={(e) => setMixOutputCategory(e.target.value)}>
+                      <option value="Attar Oils">Attar Oil Mix (3ml / 6ml)</option>
+                      <option value="Perfumes">Perfume Mix (15ml / 30ml)</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="lab-mix-name">Mix Stock Name</label>
+                    <input
+                      id="lab-mix-name"
+                      className="input"
+                      placeholder={`${computedIngredients[0]?.name || 'Custom'} ${mixOutputCategory === 'Perfumes' ? 'Perfume Mix' : 'Attar Mix'}`}
+                      value={mixOutputName}
+                      onChange={(e) => setMixOutputName(e.target.value)}
+                      style={{ minHeight: 38 }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5, cursor: 'pointer' }}>
@@ -649,7 +725,7 @@ export function LabView({
                   onChange={(e) => setDeductNow(e.target.checked)}
                   style={{ appearance: 'auto', WebkitAppearance: 'auto', width: 16, height: 16 }}
                 />
-                Auto-deduct all listed items from inventory
+                Auto-deduct raw oils, IPM, DPG, booster &amp; alcohol
               </label>
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5, cursor: 'pointer', color: countInPL ? 'var(--amber-text)' : 'var(--text-secondary)' }}>
                 <input
@@ -674,7 +750,7 @@ export function LabView({
                 </button>
               )}
               <button type="submit" className="btn btn-primary btn-sm" disabled={computedIngredients.length === 0 || actualTotalVol <= 0 || hasShortage}>
-                <FlaskConical size={15} /> {purpose === 'Restock / Maceration' ? 'Start Maceration Batch' : 'Mix, Deduct & Log'}
+                <FlaskConical size={15} /> {purpose === 'Restock / Maceration' && saveMixToStock ? 'Make Mix & Add to Stock' : purpose === 'Restock / Maceration' ? 'Start Maceration Batch' : 'Mix, Deduct & Log'}
               </button>
             </div>
           </div>

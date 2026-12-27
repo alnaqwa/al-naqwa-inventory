@@ -360,20 +360,77 @@ export default function App() {
     });
   }, [pushToast]);
 
-  // Lab Batches
-  const handleCreateBatch = useCallback((batchData, deductions) => {
+  // Lab Batches (optionally saves finished Full Mix straight into Inventory with exact weighted cost/ml!)
+  const handleCreateBatch = useCallback((batchData, deductions, mixStockOutput = null) => {
     const newBatch = { ...batchData, id: generateId('bat'), isDemo: false };
     setBatches((prev) => [newBatch, ...prev]);
-    if (deductions.length > 0) {
-      setInventory((prev) =>
-        prev.map((it) => {
-          const m = deductions.find((d) => d.itemId === it.id);
-          if (!m) return it;
-          return { ...it, stock: round2(Math.max(0, (Number(it.stock) || 0) - m.quantity)), updatedAt: new Date().toISOString() };
-        })
+
+    setInventory((prev) => {
+      const nowIso = new Date().toISOString();
+      let next = prev.map((it) => {
+        const m = deductions.find((d) => d.itemId === it.id);
+        if (!m) return it;
+        return { ...it, stock: round2(Math.max(0, (Number(it.stock) || 0) - m.quantity)), updatedAt: nowIso };
+      });
+
+      if (mixStockOutput && mixStockOutput.volumeMl > 0 && mixStockOutput.name) {
+        const targetLower = mixStockOutput.name.trim().toLowerCase();
+        const existingIdx = next.findIndex(
+          (it) => it.name.trim().toLowerCase() === targetLower && it.unit === 'ml'
+        );
+        if (existingIdx >= 0) {
+          const existing = next[existingIdx];
+          const oldQty = Math.max(0, Number(existing.stock) || 0);
+          const addQty = Number(mixStockOutput.volumeMl) || 0;
+          const totalQty = round2(oldQty + addQty);
+          const blendedCost =
+            totalQty > 0
+              ? round2((oldQty * (Number(existing.costPerUnit) || 0) + addQty * (Number(mixStockOutput.costPerMl) || 0)) / totalQty)
+              : round2(mixStockOutput.costPerMl);
+          const hist = Array.isArray(existing.priceHistory) ? [...existing.priceHistory] : [];
+          hist.push({ date: getTodayISO(), costPerUnit: blendedCost, qty: addQty, note: 'Lab mix top-up' });
+          next[existingIdx] = {
+            ...existing,
+            stock: totalQty,
+            costPerUnit: blendedCost,
+            formula: mixStockOutput.formula || existing.formula,
+            priceHistory: hist,
+            isDemo: false,
+            updatedAt: nowIso,
+          };
+        } else {
+          const newItem = {
+            id: generateId('inv'),
+            name: mixStockOutput.name.trim(),
+            category: mixStockOutput.category || 'Attar Oils',
+            unit: 'ml',
+            stock: round2(mixStockOutput.volumeMl),
+            grade: 'Mix',
+            costPerUnit: round2(mixStockOutput.costPerMl),
+            threshold: mixStockOutput.category === 'Perfumes' ? 200 : 150,
+            supplierId: '',
+            family: mixStockOutput.family || '',
+            formula: mixStockOutput.formula || null,
+            notes: mixStockOutput.notes || 'Pre-mixed batch from Lab',
+            priceHistory: [{ date: getTodayISO(), costPerUnit: round2(mixStockOutput.costPerMl), qty: round2(mixStockOutput.volumeMl) }],
+            isDemo: false,
+            updatedAt: nowIso,
+          };
+          next = [newItem, ...next];
+        }
+      }
+
+      return next;
+    });
+
+    if (mixStockOutput && mixStockOutput.volumeMl > 0) {
+      pushToast(
+        `Mixed ${mixStockOutput.volumeMl}ml ${mixStockOutput.name} (${formatBDT(mixStockOutput.costPerMl, { decimals: 2 })}/ml) → added to Inventory!`,
+        'success'
       );
+    } else {
+      pushToast(`Started batch: ${newBatch.name}`, 'success');
     }
-    pushToast(`Started batch: ${newBatch.name}`, 'success');
   }, [pushToast]);
 
   const handleUpdateBatchStatus = useCallback((id, status) => {
@@ -1046,7 +1103,7 @@ export default function App() {
           </button>
         </div>
         <div className="sidebar-foot">
-          <span style={{ color: 'var(--gold)', fontWeight: 600 }}>v3.2 · Offline-Ready</span>
+          <span style={{ color: 'var(--gold)', fontWeight: 600 }}>v3.3 · Offline-Ready</span>
           <span>IndexedDB · BDT ৳</span>
         </div>
       </nav>

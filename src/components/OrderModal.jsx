@@ -31,7 +31,8 @@ import {
   normPhone,
 } from '../utils/loyalty';
 
-const ORDER_ML_PRESETS = [3, 6, 10, 12, 15, 30, 50, 100];
+const ATTAR_ML_PRESETS = [3, 6];
+const PERFUME_ML_PRESETS = [15, 30];
 
 export function OrderModal({
   open,
@@ -53,10 +54,13 @@ export function OrderModal({
 
   const makeDefaultLine = (pid) => {
     const p = productsMap.get(pid) || products[0];
-    if (!p) return { productId: '', quantity: 1, volumeMl: '', unitPrice: 0, deductFrom: 'raw', isLoyaltyFree: false };
-    const baseMl = p.type === 'single' ? getProductBaseVolumeMl(p, inventoryMap) : 0;
+    if (!p) return { productId: '', orderType: 'attar', quantity: 1, volumeMl: '', unitPrice: 0, deductFrom: 'raw', isLoyaltyFree: false };
+    const spec = detectProductSpec(p, inventoryMap);
+    const kind = spec.kind === 'perfume' ? 'perfume' : 'attar';
+    const baseMl = p.type === 'single' ? getProductBaseVolumeMl(p, inventoryMap) || (kind === 'perfume' ? 30 : 6) : 0;
     return {
       productId: p.id,
+      orderType: kind,
       quantity: 1,
       volumeMl: baseMl > 0 ? String(baseMl) : '',
       unitPrice: Number(p.sellingPrice) || 0,
@@ -72,10 +76,13 @@ export function OrderModal({
     if (order) {
       return getOrderItems(order).map((it) => {
         const prod = productsMap.get(it.productId);
-        const fallbackMl = prod?.type === 'single' ? getProductBaseVolumeMl(prod, inventoryMap) : 0;
+        const spec = prod ? detectProductSpec(prod, inventoryMap) : { kind: it.productKind || 'attar', volumeMl: 0 };
+        const kind = it.productKind === 'perfume' ? 'perfume' : it.productKind === 'attar' ? 'attar' : spec.kind === 'perfume' ? 'perfume' : 'attar';
+        const fallbackMl = prod?.type === 'single' ? getProductBaseVolumeMl(prod, inventoryMap) || (kind === 'perfume' ? 30 : 6) : 0;
         const mlVal = Number(it.volumeMl) > 0 ? Number(it.volumeMl) : fallbackMl;
         return {
           productId: it.productId,
+          orderType: kind,
           quantity: Number(it.quantity) || 1,
           volumeMl: mlVal > 0 ? String(mlVal) : '',
           unitPrice: Number(it.unitPrice) || 0,
@@ -140,9 +147,12 @@ export function OrderModal({
   const selectLineProduct = (idx, pid) => {
     const p = productsMap.get(pid);
     if (!p) return;
-    const baseMl = p.type === 'single' ? getProductBaseVolumeMl(p, inventoryMap) : 0;
+    const spec = detectProductSpec(p, inventoryMap);
+    const kind = spec.kind === 'perfume' ? 'perfume' : 'attar';
+    const baseMl = p.type === 'single' ? getProductBaseVolumeMl(p, inventoryMap) || (kind === 'perfume' ? 30 : 6) : 0;
     updateLine(idx, {
       productId: pid,
+      orderType: kind,
       volumeMl: baseMl > 0 ? String(baseMl) : '',
       unitPrice: Number(p.sellingPrice) || 0,
       isLoyaltyFree: false,
@@ -150,7 +160,40 @@ export function OrderModal({
     });
   };
 
-  // Compute financials (respecting custom ordered ml & product making formula!)
+  // Helper: auto-adjust selling price proportionally whenever user switches Attar/Perfume or ml size
+  const computeScaledPrice = (product, nextMl) => {
+    if (!product) return 0;
+    const baseMl = getProductBaseVolumeMl(product, inventoryMap);
+    const basePrice = Number(product.sellingPrice) || 0;
+    if (baseMl > 0 && nextMl > 0) {
+      return Math.round(basePrice * (nextMl / baseMl));
+    }
+    return basePrice;
+  };
+
+  const selectLineOrderType = (idx, nextType) => {
+    const line = lines[idx];
+    const p = productsMap.get(line?.productId);
+    const nextMl = nextType === 'perfume' ? 30 : 6;
+    const patch = { orderType: nextType, volumeMl: String(nextMl) };
+    if (p && !line.isLoyaltyFree) {
+      patch.unitPrice = computeScaledPrice(p, nextMl);
+    }
+    updateLine(idx, patch);
+  };
+
+  const selectLineMl = (idx, nextMlStr) => {
+    const line = lines[idx];
+    const p = productsMap.get(line?.productId);
+    const nextMl = Math.max(0, Number(nextMlStr) || 0);
+    const patch = { volumeMl: nextMlStr };
+    if (p && !line.isLoyaltyFree && nextMl > 0) {
+      patch.unitPrice = computeScaledPrice(p, nextMl);
+    }
+    updateLine(idx, patch);
+  };
+
+  // Compute financials (respecting Attar/Perfume type, custom ordered ml & product making formula/mix!)
   const enrichedLines = useMemo(() => {
     return lines
       .map((l) => {
@@ -161,18 +204,40 @@ export function OrderModal({
         const orderedMl = p.type === 'single' ? Math.max(0, Number(l.volumeMl) || baseMl) : 0;
         const unitCost = getEffectiveUnitCost(p, inventoryMap, productsMap, { customVolumeMl: orderedMl });
         const unitPrice = l.isLoyaltyFree ? 0 : Math.max(0, Number(l.unitPrice) || 0);
-        const spec = detectProductSpec(p, inventoryMap);
+        const lineType = p.type === 'bundle' ? 'bundle' : (l.orderType || detectProductSpec(p, inventoryMap).kind || 'attar');
         const isCustomMl = p.type === 'single' && orderedMl > 0 && baseMl > 0 && orderedMl !== baseMl;
-        const displayName = isCustomMl ? `${p.name} (${orderedMl}ml)` : p.name;
+        const cleanBaseName = p.name.replace(/\s*\d+(\.\d+)?\s*ml\b/i, '').replace(/\s*(attar|perfume)\b/gi, '').trim() || p.name;
+        const displayName =
+          p.type === 'single' && orderedMl > 0
+            ? `${cleanBaseName} — ${orderedMl}ml ${lineType === 'perfume' ? 'Perfume' : 'Attar'}`
+            : p.name;
         const formulaBreakdown =
           p.type === 'single' && p.formula?.enabled && orderedMl > 0
             ? computeFormulaBreakdown(p.formula, orderedMl, inventoryMap)
             : null;
+        // Also inspect liquid mix stock cost per ml if deducting directly from a Mix item in BOM
+        let mixInfo = null;
+        if (!formulaBreakdown && p.type === 'single' && orderedMl > 0 && Array.isArray(p.bom)) {
+          const liqLine = p.bom.find((bl) => {
+            const inv = inventoryMap.get(bl.itemId);
+            return inv && inv.unit === 'ml';
+          });
+          if (liqLine) {
+            const inv = inventoryMap.get(liqLine.itemId);
+            const cpm = Number(inv?.costPerUnit) || 0;
+            mixInfo = {
+              name: inv?.name || 'Mix',
+              volumeMl: orderedMl,
+              costPerMl: cpm,
+              liquidCost: round2(cpm * orderedMl),
+            };
+          }
+        }
         return {
           productId: p.id,
           productName: displayName,
-          productKind: p.type === 'bundle' ? 'bundle' : spec.kind,
-          volumeMl: p.type === 'bundle' ? 0 : orderedMl || spec.volumeMl,
+          productKind: lineType,
+          volumeMl: p.type === 'bundle' ? 0 : orderedMl,
           baseVolumeMl: baseMl,
           isCustomMl,
           quantity: qty,
@@ -182,6 +247,7 @@ export function OrderModal({
           isLoyaltyFree: Boolean(l.isLoyaltyFree),
           readyAvailable: Number(p.readyStock) || 0,
           formulaBreakdown,
+          mixInfo,
         };
       })
       .filter(Boolean);
@@ -328,7 +394,7 @@ export function OrderModal({
       customerName: customerName.trim(),
       phone: phone.trim(),
       orderDate: orderDate || getTodayISO(),
-      items: enrichedLines.map(({ formulaBreakdown: _fb, readyAvailable: _ra, ...rest }) => rest),
+      items: enrichedLines.map(({ formulaBreakdown: _fb, mixInfo: _mi, readyAvailable: _ra, ...rest }) => rest),
       productId: primary.productId,
       productName: summaryName,
       quantity: totalQty,
@@ -513,11 +579,8 @@ export function OrderModal({
               const readyAvail = p ? restoredReadyMap.get(p.id) ?? 0 : 0;
               const enr = enrichedLines[idx];
               const baseMl = p?.type === 'single' ? getProductBaseVolumeMl(p, inventoryMap) : 0;
-              const curMl = Number(line.volumeMl) || baseMl;
-              const suggestedScaledPrice =
-                p && baseMl > 0 && curMl > 0 && curMl !== baseMl
-                  ? Math.round((Number(p.sellingPrice) || 0) * (curMl / baseMl))
-                  : null;
+              const lineOrderType = line.orderType || (enr?.productKind === 'perfume' ? 'perfume' : 'attar');
+              const sizePresets = lineOrderType === 'perfume' ? PERFUME_ML_PRESETS : ATTAR_ML_PRESETS;
               return (
                 <div className="cart-item-card" key={idx}>
                   <div className="cart-item-top">
@@ -545,56 +608,82 @@ export function OrderModal({
                     </button>
                   </div>
 
-                  {/* Custom ml Selector for single products */}
+                  {/* Attar / Perfume Toggle + Strict Size Chips (3ml/6ml or 15ml/30ml) */}
                   {p?.type === 'single' && (
                     <div className="order-ml-box">
                       <div className="order-ml-head">
-                        <span className="field-hint">Size (ml per unit)</span>
-                        {suggestedScaledPrice !== null && !line.isLoyaltyFree && Number(line.unitPrice) !== suggestedScaledPrice && (
+                        <div className="segmented" style={{ marginBottom: 0 }}>
                           <button
                             type="button"
-                            className="btn btn-gold-outline btn-xs"
-                            style={{ minHeight: 22, fontSize: 10.5, padding: '0 8px' }}
-                            onClick={() => updateLine(idx, { unitPrice: suggestedScaledPrice })}
+                            className={`segmented-btn ${lineOrderType === 'attar' ? 'active' : ''}`}
+                            style={{ minHeight: 28, padding: '0 12px', fontSize: 12 }}
+                            onClick={() => selectLineOrderType(idx, 'attar')}
                           >
-                            Scale price → {formatBDT(suggestedScaledPrice)}
+                            Attar
                           </button>
-                        )}
+                          <button
+                            type="button"
+                            className={`segmented-btn ${lineOrderType === 'perfume' ? 'active' : ''}`}
+                            style={{ minHeight: 28, padding: '0 12px', fontSize: 12 }}
+                            onClick={() => selectLineOrderType(idx, 'perfume')}
+                          >
+                            Perfume
+                          </button>
+                        </div>
+                        <span className="num" style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--gold-bright)' }}>
+                          {enr?.productName}
+                        </span>
                       </div>
+
                       <div className="order-ml-row">
+                        <div className="ml-pill-row">
+                          {sizePresets.map((sz) => (
+                            <button
+                              key={sz}
+                              type="button"
+                              className={`chip ${Number(line.volumeMl) === sz ? 'active' : ''}`}
+                              style={{ minHeight: 32, padding: '0 14px', fontSize: 12.5, fontWeight: 700 }}
+                              onClick={() => selectLineMl(idx, String(sz))}
+                            >
+                              {sz} ml
+                            </button>
+                          ))}
+                        </div>
                         <input
                           className="input num"
                           type="number"
                           min="0.5"
                           step="any"
                           value={line.volumeMl}
-                          placeholder={baseMl ? String(baseMl) : 'ml'}
-                          onChange={(e) => updateLine(idx, { volumeMl: e.target.value })}
-                          style={{ width: 76, minHeight: 32, textAlign: 'center', fontWeight: 700, padding: '0 6px' }}
+                          placeholder={baseMl ? `${baseMl}` : 'ml'}
+                          aria-label="Custom ml"
+                          onChange={(e) => selectLineMl(idx, e.target.value)}
+                          style={{ width: 74, minHeight: 32, textAlign: 'center', fontWeight: 700, padding: '0 6px' }}
                         />
-                        <div className="ml-pill-row">
-                          {ORDER_ML_PRESETS.map((sz) => (
-                            <button
-                              key={sz}
-                              type="button"
-                              className={`chip ${Number(line.volumeMl) === sz ? 'active' : ''}`}
-                              style={{ minHeight: 26, padding: '0 8px', fontSize: 11 }}
-                              onClick={() => updateLine(idx, { volumeMl: String(sz) })}
-                            >
-                              {sz}ml
-                            </button>
-                          ))}
-                        </div>
+                        <span className="field-hint">ml</span>
                       </div>
+
                       {enr?.formulaBreakdown && (
-                        <div className="formula-mini-pill" style={{ marginTop: 6 }}>
-                          <span>
-                            <strong className="num">{enr.formulaBreakdown.volumeMl}ml</strong>:{' '}
-                            <span className="num">{enr.formulaBreakdown.oilMl}ml</span> oil ({formatBDT(enr.formulaBreakdown.oilCost)}) +{' '}
-                            <span className="num">{enr.formulaBreakdown.otherTotalMl}ml</span> other ({formatBDT(enr.formulaBreakdown.otherTotalCost)})
+                        <div className="formula-mini-pill" style={{ marginTop: 7 }}>
+                          <span className="num">
+                            {formatBDT(enr.formulaBreakdown.liquidCostPerMl, { decimals: 2 })}/ml × {enr.formulaBreakdown.volumeMl}ml ={' '}
+                            <strong>{formatBDT(enr.formulaBreakdown.liquidCost, { decimals: 2 })}</strong>
+                            {' '}({enr.formulaBreakdown.oilMl}ml oil + {enr.formulaBreakdown.otherTotalMl}ml other)
                           </span>
                           <strong className="num" style={{ color: 'var(--gold-bright)' }}>
-                            Cost {formatBDT(enr.unitCost)}
+                            Total Cost {formatBDT(enr.unitCost, { decimals: 2 })}
+                          </strong>
+                        </div>
+                      )}
+
+                      {!enr?.formulaBreakdown && enr?.mixInfo && (
+                        <div className="formula-mini-pill" style={{ marginTop: 7 }}>
+                          <span className="num">
+                            {formatBDT(enr.mixInfo.costPerMl, { decimals: 2 })}/ml × {enr.mixInfo.volumeMl}ml ={' '}
+                            <strong>{formatBDT(enr.mixInfo.liquidCost, { decimals: 2 })}</strong> ({enr.mixInfo.name})
+                          </span>
+                          <strong className="num" style={{ color: 'var(--gold-bright)' }}>
+                            Total Cost {formatBDT(enr.unitCost, { decimals: 2 })}
                           </strong>
                         </div>
                       )}

@@ -545,7 +545,7 @@ a { color: inherit; text-decoration: none; }
 .bestseller-stat-val.gold { color: var(--gold-bright); }
 .bestseller-stat-lbl { font-size: 11px; color: var(--text-secondary); }
 
-.chart-wrap { position: relative; height: 270px; width: 100%; }
+.chart-wrap { position: relative; height: 360px; width: 100%; }
 
 /* Tables */
 .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 0 -4px; padding: 0 4px; }
@@ -714,7 +714,7 @@ a { color: inherit; text-decoration: none; }
   .modal-sheet { border-radius: var(--radius-lg); border-bottom: 1px solid var(--border-strong); max-height: 90dvh; }
   .sheet-handle { display: none; }
   .modal-footer { padding-bottom: 16px; }
-  .chart-wrap { height: 300px; }
+  .chart-wrap { height: 440px; }
 }
 
 @media (min-width: 860px) {

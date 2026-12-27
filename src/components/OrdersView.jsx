@@ -257,6 +257,9 @@ export function OrdersView({
                         {items.map((it, i) => (
                           <span className="order-product-pill" key={i}>
                             <strong>×{it.quantity}</strong> {it.productName}
+                            {Number(it.volumeMl) > 0 && !/\d+(\.\d+)?\s*ml\b/i.test(it.productName || '') && (
+                              <span className="badge badge-neutral num" style={{ fontSize: 9.5, padding: '1px 5px' }}>{it.volumeMl}ml</span>
+                            )}
                             {it.isLoyaltyFree && <span className="badge badge-ok" style={{ fontSize: 9.5, padding: '1px 5px' }}>FREE</span>}
                           </span>
                         ))}

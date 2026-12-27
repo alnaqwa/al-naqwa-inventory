@@ -388,7 +388,7 @@ export function ProductModal({
                       <option value="">Select raw oil...</option>
                       {liquidItems.map((it) => (
                         <option key={it.id} value={it.id}>
-                          {it.name} ({formatBDT(it.costPerUnit)}/ml)
+                          {it.name} ({formatBDT(it.costPerUnit, { decimals: 2 })}/ml)
                         </option>
                       ))}
                     </select>
@@ -419,7 +419,7 @@ export function ProductModal({
                           <option value="">Custom / Untracked mix</option>
                           {liquidItems.map((it) => (
                             <option key={it.id} value={it.id}>
-                              {it.name} ({formatBDT(it.costPerUnit)}/ml)
+                              {it.name} ({formatBDT(it.costPerUnit, { decimals: 2 })}/ml)
                             </option>
                           ))}
                         </select>

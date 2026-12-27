@@ -129,10 +129,10 @@ export function AnalyticsView({
     () => ({
       labels: monthlySeries.map((m) => m.label),
       datasets: [
-        { type: 'bar', label: 'Revenue (৳)', data: monthlySeries.map((m) => m.revenue), backgroundColor: isLight ? 'rgba(154, 115, 43, 0.85)' : 'rgba(214, 179, 126, 0.82)', borderRadius: 6, maxBarThickness: 26, yAxisID: 'y' },
-        { type: 'bar', label: 'All Costs (৳)', data: monthlySeries.map((m) => m.cost + m.expenses + m.personalCost + m.labCost), backgroundColor: isLight ? 'rgba(110, 102, 90, 0.45)' : 'rgba(155, 170, 178, 0.42)', borderRadius: 6, maxBarThickness: 26, yAxisID: 'y' },
-        { type: 'bar', label: 'True Net Profit (৳)', data: monthlySeries.map((m) => m.netProfit), backgroundColor: isLight ? 'rgba(38, 125, 80, 0.82)' : 'rgba(92, 184, 137, 0.82)', borderRadius: 6, maxBarThickness: 26, yAxisID: 'y' },
-        { type: 'line', label: 'Orders', data: monthlySeries.map((m) => m.orders), borderColor: isLight ? '#1b1815' : '#f6f2eb', backgroundColor: isLight ? '#1b1815' : '#f6f2eb', borderWidth: 2, pointRadius: 3.5, tension: 0.32, yAxisID: 'yOrders' },
+        { type: 'bar', label: 'Revenue (৳)', data: monthlySeries.map((m) => m.revenue), backgroundColor: isLight ? 'rgba(154, 115, 43, 0.88)' : 'rgba(214, 179, 126, 0.86)', borderRadius: 7, maxBarThickness: 40, yAxisID: 'y' },
+        { type: 'bar', label: 'All Costs (৳)', data: monthlySeries.map((m) => m.cost + m.expenses + m.personalCost + m.labCost), backgroundColor: isLight ? 'rgba(110, 102, 90, 0.48)' : 'rgba(155, 170, 178, 0.46)', borderRadius: 7, maxBarThickness: 40, yAxisID: 'y' },
+        { type: 'bar', label: 'True Net Profit (৳)', data: monthlySeries.map((m) => m.netProfit), backgroundColor: isLight ? 'rgba(38, 125, 80, 0.86)' : 'rgba(92, 184, 137, 0.86)', borderRadius: 7, maxBarThickness: 40, yAxisID: 'y' },
+        { type: 'line', label: 'Orders', data: monthlySeries.map((m) => m.orders), borderColor: isLight ? '#1b1815' : '#f6f2eb', backgroundColor: isLight ? '#1b1815' : '#f6f2eb', borderWidth: 2.5, pointRadius: 4.5, tension: 0.32, yAxisID: 'yOrders' },
       ],
     }),
     [monthlySeries, isLight]
@@ -143,10 +143,11 @@ export function AnalyticsView({
       responsive: true,
       maintainAspectRatio: false,
       interaction: { mode: 'index', intersect: false },
+      layout: { padding: { top: 8, left: 4, right: 4, bottom: 2 } },
       plugins: {
         legend: {
           position: 'bottom',
-          labels: { color: isLight ? '#5c554c' : '#aec0c8', boxWidth: 10, boxHeight: 10, usePointStyle: true, padding: 14, font: { size: 11.5 } },
+          labels: { color: isLight ? '#5c554c' : '#aec0c8', boxWidth: 12, boxHeight: 12, usePointStyle: true, padding: 18, font: { size: 12.5, weight: '500' } },
         },
         tooltip: {
           backgroundColor: isLight ? '#1f1c18' : '#1b313c',
@@ -154,8 +155,10 @@ export function AnalyticsView({
           bodyColor: '#e2ddd4',
           borderColor: 'rgba(201, 169, 98, 0.45)',
           borderWidth: 1,
-          padding: 11,
+          padding: 13,
           cornerRadius: 10,
+          titleFont: { size: 13 },
+          bodyFont: { size: 12.5 },
           callbacks: {
             label(ctx) {
               if (ctx.dataset.yAxisID === 'yOrders') return ` ${ctx.dataset.label}: ${ctx.parsed.y}`;
@@ -165,9 +168,9 @@ export function AnalyticsView({
         },
       },
       scales: {
-        x: { grid: { display: false }, ticks: { color: isLight ? '#5c554c' : '#aec0c8', font: { size: 11.5 } }, border: { color: isLight ? 'rgba(27,24,21,0.12)' : 'rgba(255,255,255,0.1)' } },
-        y: { beginAtZero: true, grid: { color: isLight ? 'rgba(27,24,21,0.08)' : 'rgba(255,255,255,0.06)' }, ticks: { color: isLight ? '#736a5e' : '#90a6b0', font: { size: 11 }, callback: (v) => (v >= 1000 ? `৳${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : `৳${v}`) }, border: { display: false } },
-        yOrders: { position: 'right', beginAtZero: true, grid: { drawOnChartArea: false }, ticks: { color: isLight ? '#5c554c' : '#c0ced4', precision: 0, font: { size: 11 } }, border: { display: false } },
+        x: { grid: { display: false }, ticks: { color: isLight ? '#5c554c' : '#aec0c8', font: { size: 12.5, weight: '500' } }, border: { color: isLight ? 'rgba(27,24,21,0.12)' : 'rgba(255,255,255,0.1)' } },
+        y: { beginAtZero: true, grid: { color: isLight ? 'rgba(27,24,21,0.08)' : 'rgba(255,255,255,0.07)' }, ticks: { color: isLight ? '#736a5e' : '#90a6b0', font: { size: 12 }, callback: (v) => (v >= 1000 ? `৳${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : `৳${v}`) }, border: { display: false } },
+        yOrders: { position: 'right', beginAtZero: true, grid: { drawOnChartArea: false }, ticks: { color: isLight ? '#5c554c' : '#c0ced4', precision: 0, font: { size: 12 } }, border: { display: false } },
       },
     }),
     [isLight]
